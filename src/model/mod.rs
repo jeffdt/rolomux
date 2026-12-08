@@ -650,19 +650,6 @@ impl PickerState {
         states
     }
 
-    /// Action for a window row: jump to its most urgent agent pane (first on
-    /// ties), or just switch to the window when it has none.
-    pub(super) fn window_action(&self, sess: &Session, win: &Window) -> Action {
-        let urgent = self
-            .window_agents(win)
-            .iter()
-            .reduce(|best, a| if a.state < best.state { a } else { best });
-        match urgent {
-            Some(a) => Action::SwitchPane(sess.name.clone(), win.index, a.pane_id.clone()),
-            None => Action::SwitchWindow(sess.name.clone(), win.index),
-        }
-    }
-
     pub fn selected_action(&self) -> Option<Action> {
         let rows = self.visible_rows();
         let ordered = self.ordered();
@@ -672,7 +659,7 @@ impl PickerState {
             }
             Row::Window(si, wi) => {
                 let sess = ordered[*si];
-                Some(self.window_action(sess, &sess.windows[*wi]))
+                Some(Action::SwitchWindow(sess.name.clone(), sess.windows[*wi].index))
             }
         }
     }
@@ -1166,19 +1153,11 @@ mod tests {
     }
 
     #[test]
-    fn window_row_selects_most_urgent_agent_pane() {
+    fn window_row_switches_window_even_with_agents() {
         let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Working), ("%2", AgentState::Waiting)])]);
         state.expand();
         state.move_cursor(1);
-        assert_eq!(state.selected_action(), Some(Action::SwitchPane("a".into(), 0, "%2".into())));
-    }
-
-    #[test]
-    fn window_row_tie_picks_first_agent_pane() {
-        let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Done), ("%2", AgentState::Done)])]);
-        state.expand();
-        state.move_cursor(1);
-        assert_eq!(state.selected_action(), Some(Action::SwitchPane("a".into(), 0, "%1".into())));
+        assert_eq!(state.selected_action(), Some(Action::SwitchWindow("a".into(), 0)));
     }
 
     #[test]
@@ -1190,12 +1169,12 @@ mod tests {
     }
 
     #[test]
-    fn search_window_row_selects_most_urgent_agent_pane() {
+    fn search_window_row_switches_window_even_with_agents() {
         let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Working), ("%2", AgentState::Waiting)])]);
         state.enter_search();
         state.expand_session("a");
         state.search_move(1);
-        assert_eq!(state.search_selected_action(), Some(Action::SwitchPane("a".into(), 0, "%2".into())));
+        assert_eq!(state.search_selected_action(), Some(Action::SwitchWindow("a".into(), 0)));
     }
 
     #[test]
