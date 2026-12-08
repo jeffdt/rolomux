@@ -16,10 +16,8 @@ pub struct Gathered {
     /// Agent panes that reported a state, keyed by tmux `#{window_id}`.
     pub agents: HashMap<String, Vec<AgentPane>>,
     /// `(session_name, window_index, pane_index, #{pane_id})` for every live pane.
-    #[allow(dead_code)]
     pub panes: Vec<(String, u32, u32, String)>,
     /// tmux server start time (`#{start_time}`); 0 when unknown.
-    #[allow(dead_code)]
     pub server_start: i64,
 }
 
@@ -46,7 +44,6 @@ impl Gathered {
 
     /// `(session_name, window_index, pane_index, #{pane_id})` for every live
     /// pane, e.g. `("work", 2, 1, "%7")`.
-    #[allow(dead_code)]
     pub fn pane_ids(&self) -> Vec<(String, u32, u32, String)> {
         self.panes.clone()
     }

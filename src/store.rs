@@ -550,7 +550,17 @@ impl Config {
         names
     }
 
-    pub fn reconcile(&mut self, live: &[(String, String)], live_windows: &[(String, u32, String)]) -> bool {
+    /// Drops dead tracking and carries live tracking across renames and tmux
+    /// restarts. Window and pane ids only survive within one tmux server, so
+    /// when `server_start` differs from the recorded one (a restart restores
+    /// locations but assigns new ids) entries are matched by location instead.
+    pub fn reconcile(
+        &mut self,
+        live: &[(String, String)],
+        live_windows: &[(String, u32, String)],
+        live_panes: &[(String, u32, u32, String)],
+        server_start: i64,
+    ) -> bool {
         let live_by_name: HashMap<&str, &str> =
             live.iter().map(|(n, i)| (n.as_str(), i.as_str())).collect();
         let live_by_id: HashMap<&str, &str> =
@@ -618,34 +628,64 @@ impl Config {
         let ids_changed = new_ids != self.session_ids;
         self.session_ids = new_ids;
 
+        let same_server = self.server_start != 0 && self.server_start == server_start;
         let windows_before = self.dormant_windows.clone();
-        let mut live_window_by_loc: HashMap<(&str, u32), &str> = HashMap::new();
-        for (name, idx, id) in live_windows {
-            live_window_by_loc.insert((name.as_str(), *idx), id.as_str());
+        let panes_before = self.dormant_panes.clone();
+        for w in &mut self.dormant_windows {
+            if let Some(new_name) = renames.get(&w.session) {
+                w.session = new_name.clone();
+            }
         }
+        for p in &mut self.dormant_panes {
+            if let Some(new_name) = renames.get(&p.session) {
+                p.session = new_name.clone();
+            }
+        }
+
         let mut new_dormant_windows: Vec<DormantWindow> = Vec::new();
         for w in &self.dormant_windows {
-            let still_at_recorded_spot =
-                live_window_by_loc.get(&(w.session.as_str(), w.index)) == Some(&w.id.as_str());
-            if still_at_recorded_spot {
-                new_dormant_windows.push(w.clone());
-                continue;
+            let at_spot = live_windows.iter().find(|(s, i, _)| s == &w.session && *i == w.index);
+            let found = if same_server {
+                match at_spot {
+                    Some((_, _, id)) if id == &w.id => Some((&w.session, w.index, &w.id)),
+                    _ => live_windows.iter().find(|(_, _, id)| id == &w.id).map(|(s, i, id)| (s, *i, id)),
+                }
+            } else {
+                at_spot.map(|(s, i, id)| (s, *i, id))
+            };
+            if let Some((session, index, id)) = found {
+                new_dormant_windows.push(DormantWindow { session: session.clone(), index, id: id.clone() });
             }
-            if let Some((new_session, new_index, _)) =
-                live_windows.iter().find(|(_, _, id)| id == &w.id)
-            {
-                new_dormant_windows.push(DormantWindow {
-                    session: new_session.clone(),
-                    index: *new_index,
-                    id: w.id.clone(),
-                });
-            }
-            // else: the id isn't live anywhere -- the window is genuinely gone, drop it.
         }
         self.dormant_windows = new_dormant_windows;
-        let windows_changed = self.dormant_windows != windows_before;
 
-        before != after || !renames.is_empty() || ids_changed || windows_changed
+        let mut new_dormant_panes: Vec<DormantPane> = Vec::new();
+        for p in &self.dormant_panes {
+            let at_spot = live_panes
+                .iter()
+                .find(|(s, w, pi, _)| s == &p.session && *w == p.window && *pi == p.pane);
+            let found = if same_server {
+                match at_spot {
+                    Some((_, _, _, id)) if id == &p.id => Some((&p.session, p.window, p.pane, &p.id)),
+                    _ => live_panes
+                        .iter()
+                        .find(|(_, _, _, id)| id == &p.id)
+                        .map(|(s, w, pi, id)| (s, *w, *pi, id)),
+                }
+            } else {
+                at_spot.map(|(s, w, pi, id)| (s, *w, *pi, id))
+            };
+            if let Some((session, window, pane, id)) = found {
+                new_dormant_panes.push(DormantPane { session: session.clone(), window, pane, id: id.clone() });
+            }
+        }
+        self.dormant_panes = new_dormant_panes;
+
+        let server_start_changed = self.server_start != server_start;
+        self.server_start = server_start;
+        let dormant_changed = self.dormant_windows != windows_before || self.dormant_panes != panes_before;
+
+        before != after || !renames.is_empty() || ids_changed || dormant_changed || server_start_changed
     }
 }
 
@@ -794,7 +834,7 @@ mod tests {
             dormant: vec!["a".into(), "gone".into()],
             ..Default::default()
         };
-        let changed = cfg.reconcile(&live_ids(&["a"]), &[]);
+        let changed = cfg.reconcile(&live_ids(&["a"]), &[], &[], 0);
         assert!(changed);
         assert_eq!(cfg.dormant, vec!["a".to_string()]);
     }
@@ -853,7 +893,7 @@ mod tests {
             ..Default::default()
         };
         let live = live_ids(&["a", "b"]);
-        let changed = cfg.reconcile(&live, &[]);
+        let changed = cfg.reconcile(&live, &[], &[], 0);
         assert!(changed);
         assert_eq!(cfg.groups[0].members, vec!["a".to_string(), "b".to_string()]);
     }
@@ -1023,10 +1063,10 @@ mod tests {
             ..Default::default()
         };
         let live = live_ids(&["a"]);
-        assert!(cfg.reconcile(&live, &[]));
+        assert!(cfg.reconcile(&live, &[], &[], 0));
         assert_eq!(cfg.groups[0].members, vec!["a".to_string()]);
         // Even if all members die, the group survives.
-        assert!(cfg.reconcile(&[], &[]));
+        assert!(cfg.reconcile(&[], &[], &[], 0));
         assert_eq!(cfg.groups.len(), 1);
         assert!(cfg.groups[0].members.is_empty());
     }
@@ -1263,7 +1303,7 @@ inbox = true
             expanded: vec!["a".into(), "gone".into()],
             ..Default::default()
         };
-        let changed = cfg.reconcile(&live_ids(&["a"]), &[]);
+        let changed = cfg.reconcile(&live_ids(&["a"]), &[], &[], 0);
         assert!(changed);
         assert_eq!(cfg.expanded, vec!["a".to_string()]);
     }
@@ -1365,6 +1405,85 @@ inbox = true
         entries.iter().map(|(s, i, id)| (s.to_string(), *i, id.to_string())).collect()
     }
 
+    fn live_panes(entries: &[(&str, u32, u32, &str)]) -> Vec<(String, u32, u32, String)> {
+        entries.iter().map(|(s, w, p, id)| (s.to_string(), *w, *p, id.to_string())).collect()
+    }
+
+    fn dw(session: &str, index: u32, id: &str) -> DormantWindow {
+        DormantWindow { session: session.into(), index, id: id.into() }
+    }
+
+    fn dp(session: &str, window: u32, pane: u32, id: &str) -> DormantPane {
+        DormantPane { session: session.into(), window, pane, id: id.into() }
+    }
+
+    #[test]
+    fn restart_keeps_window_at_same_location() {
+        let mut cfg = Config { dormant_windows: vec![dw("a", 1, "@5")], server_start: 100, ..Default::default() };
+        let changed = cfg.reconcile(&live_ids(&["a"]), &live_windows(&[("a", 1, "@9")]), &[], 200);
+        assert!(changed);
+        assert_eq!(cfg.dormant_windows, vec![dw("a", 1, "@9")]);
+    }
+
+    #[test]
+    fn restart_drops_window_whose_location_is_gone() {
+        let mut cfg = Config { dormant_windows: vec![dw("a", 2, "@5")], server_start: 100, ..Default::default() };
+        cfg.reconcile(&live_ids(&["a"]), &live_windows(&[("a", 1, "@9")]), &[], 200);
+        assert!(cfg.dormant_windows.is_empty());
+    }
+
+    #[test]
+    fn same_server_reused_window_index_drops_entry() {
+        let mut cfg = Config { dormant_windows: vec![dw("a", 1, "@5")], server_start: 100, ..Default::default() };
+        let changed = cfg.reconcile(&live_ids(&["a"]), &live_windows(&[("a", 1, "@9")]), &[], 100);
+        assert!(changed);
+        assert!(cfg.dormant_windows.is_empty());
+    }
+
+    #[test]
+    fn same_server_moved_pane_follows_id() {
+        let mut cfg = Config { dormant_panes: vec![dp("a", 1, 0, "%5")], server_start: 100, ..Default::default() };
+        cfg.reconcile(&live_ids(&["a"]), &[], &live_panes(&[("a", 2, 1, "%5")]), 100);
+        assert_eq!(cfg.dormant_panes, vec![dp("a", 2, 1, "%5")]);
+    }
+
+    #[test]
+    fn same_server_closed_pane_dropped() {
+        let mut cfg = Config { dormant_panes: vec![dp("a", 1, 0, "%5")], server_start: 100, ..Default::default() };
+        cfg.reconcile(&live_ids(&["a"]), &[], &live_panes(&[("a", 1, 0, "%9")]), 100);
+        assert!(cfg.dormant_panes.is_empty());
+    }
+
+    #[test]
+    fn restart_keeps_pane_at_same_location() {
+        let mut cfg = Config { dormant_panes: vec![dp("a", 1, 0, "%5")], server_start: 100, ..Default::default() };
+        cfg.reconcile(&live_ids(&["a"]), &[], &live_panes(&[("a", 1, 0, "%9")]), 200);
+        assert_eq!(cfg.dormant_panes, vec![dp("a", 1, 0, "%9")]);
+    }
+
+    #[test]
+    fn restart_drops_pane_whose_location_is_gone() {
+        let mut cfg = Config { dormant_panes: vec![dp("a", 1, 3, "%5")], server_start: 100, ..Default::default() };
+        cfg.reconcile(&live_ids(&["a"]), &[], &live_panes(&[("a", 1, 0, "%9")]), 200);
+        assert!(cfg.dormant_panes.is_empty());
+    }
+
+    #[test]
+    fn non_agent_live_pane_keeps_dormant_entry() {
+        let mut cfg = Config { dormant_panes: vec![dp("a", 1, 0, "%5")], server_start: 100, ..Default::default() };
+        let changed = cfg.reconcile(&live_ids(&["a"]), &[], &live_panes(&[("a", 1, 0, "%5")]), 100);
+        assert!(!changed);
+        assert_eq!(cfg.dormant_panes, vec![dp("a", 1, 0, "%5")]);
+    }
+
+    #[test]
+    fn server_start_change_reports_changed() {
+        let mut cfg = Config { server_start: 100, ..Default::default() };
+        assert!(cfg.reconcile(&[], &[], &[], 200));
+        assert_eq!(cfg.server_start, 200);
+        assert!(!cfg.reconcile(&[], &[], &[], 200));
+    }
+
     #[test]
     fn reconcile_detects_rename_via_session_id_and_preserves_group_membership() {
         let mut cfg = Config {
@@ -1372,7 +1491,7 @@ inbox = true
             session_ids: HashMap::from([("old-name".to_string(), "$3".to_string())]),
             ..Default::default()
         };
-        let changed = cfg.reconcile(&[("new-name".to_string(), "$3".to_string())], &[]);
+        let changed = cfg.reconcile(&[("new-name".to_string(), "$3".to_string())], &[], &[], 0);
         assert!(changed);
         assert_eq!(cfg.groups[0].members, vec!["new-name".to_string()]);
         assert_eq!(cfg.session_ids.get("new-name"), Some(&"$3".to_string()));
@@ -1386,7 +1505,7 @@ inbox = true
             session_ids: HashMap::from([("old-name".to_string(), "$5".to_string())]),
             ..Default::default()
         };
-        let changed = cfg.reconcile(&[("new-name".to_string(), "$5".to_string())], &[]);
+        let changed = cfg.reconcile(&[("new-name".to_string(), "$5".to_string())], &[], &[], 0);
         assert!(changed);
         assert_eq!(cfg.dormant, vec!["new-name".to_string()]);
     }
@@ -1398,7 +1517,7 @@ inbox = true
             session_ids: HashMap::from([("old-name".to_string(), "$7".to_string())]),
             ..Default::default()
         };
-        let changed = cfg.reconcile(&[("new-name".to_string(), "$7".to_string())], &[]);
+        let changed = cfg.reconcile(&[("new-name".to_string(), "$7".to_string())], &[], &[], 0);
         assert!(changed);
         assert_eq!(cfg.expanded, vec!["new-name".to_string()]);
     }
@@ -1412,7 +1531,7 @@ inbox = true
         };
         // "other" is live but its id doesn't match "gone"'s last-known id, so
         // this is a dead session, not a detected rename.
-        let changed = cfg.reconcile(&live_ids(&["other"]), &[]);
+        let changed = cfg.reconcile(&live_ids(&["other"]), &[], &[], 0);
         assert!(changed);
         assert!(cfg.groups[0].members.is_empty());
         assert!(cfg.session_ids.is_empty());
@@ -1428,7 +1547,7 @@ inbox = true
             ]),
             ..Default::default()
         };
-        assert!(cfg.reconcile(&live_ids(&["a"]), &[]));
+        assert!(cfg.reconcile(&live_ids(&["a"]), &[], &[], 0));
         assert_eq!(cfg.session_ids.len(), 1);
         assert_eq!(cfg.session_ids.get("a"), Some(&"id-a".to_string()));
         assert!(!cfg.session_ids.contains_key("stale"));
@@ -1449,7 +1568,7 @@ inbox = true
             ..Default::default()
         };
         // "$2" died; "foo"/"$1" was renamed to "oldbar" via plain tmux.
-        cfg.reconcile(&[("oldbar".to_string(), "$1".to_string())], &[]);
+        cfg.reconcile(&[("oldbar".to_string(), "$1".to_string())], &[], &[], 0);
         assert_eq!(cfg.groups[0].members, vec!["oldbar".to_string()]);
     }
 
@@ -1460,12 +1579,15 @@ inbox = true
                 DormantWindow { session: "work".into(), index: 0, id: "@1".into() },
                 DormantWindow { session: "work".into(), index: 1, id: "@2".into() },
             ],
+            server_start: 100,
             ..Default::default()
         };
         // Window @2 (index 1) closed; @1 is still live at the same spot.
         let changed = cfg.reconcile(
             &live_ids(&["work"]),
             &live_windows(&[("work", 0, "@1")]),
+            &[],
+            100,
         );
         assert!(changed);
         assert_eq!(cfg.dormant_windows, vec![DormantWindow { session: "work".into(), index: 0, id: "@1".into() }]);
@@ -1479,11 +1601,14 @@ inbox = true
         // to the stale index.
         let mut cfg = Config {
             dormant_windows: vec![DormantWindow { session: "work".into(), index: 1, id: "@2".into() }],
+            server_start: 100,
             ..Default::default()
         };
         let changed = cfg.reconcile(
             &live_ids(&["work"]),
             &live_windows(&[("work", 1, "@99"), ("work", 3, "@2")]),
+            &[],
+            100,
         );
         assert!(changed);
         assert_eq!(cfg.dormant_windows, vec![DormantWindow { session: "work".into(), index: 3, id: "@2".into() }]);
@@ -1493,11 +1618,14 @@ inbox = true
     fn reconcile_relocates_a_dormant_window_entry_moved_to_a_different_session() {
         let mut cfg = Config {
             dormant_windows: vec![DormantWindow { session: "work".into(), index: 0, id: "@7".into() }],
+            server_start: 100,
             ..Default::default()
         };
         let changed = cfg.reconcile(
             &live_ids(&["work", "personal"]),
             &live_windows(&[("personal", 2, "@7")]),
+            &[],
+            100,
         );
         assert!(changed);
         assert_eq!(cfg.dormant_windows, vec![DormantWindow { session: "personal".into(), index: 2, id: "@7".into() }]);
@@ -1507,9 +1635,10 @@ inbox = true
     fn reconcile_leaves_dormant_windows_untouched_when_nothing_changed() {
         let mut cfg = Config {
             dormant_windows: vec![DormantWindow { session: "work".into(), index: 0, id: "@1".into() }],
+            server_start: 100,
             ..Default::default()
         };
-        let changed = cfg.reconcile(&live_ids(&["work"]), &live_windows(&[("work", 0, "@1")]));
+        let changed = cfg.reconcile(&live_ids(&["work"]), &live_windows(&[("work", 0, "@1")]), &[], 100);
         assert!(!changed);
         assert_eq!(cfg.dormant_windows, vec![DormantWindow { session: "work".into(), index: 0, id: "@1".into() }]);
     }
