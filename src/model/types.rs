@@ -449,6 +449,8 @@ pub struct AgentPane {
     pub note: String,
     /// Session title the agent reported (e.g. a Claude Code `/rename`); empty when unset.
     pub title: String,
+    /// tmux `#{pane_index}` within its window.
+    pub pane_index: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

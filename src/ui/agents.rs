@@ -228,7 +228,7 @@ mod tests {
     use ratatui::Terminal;
 
     fn pane(id: &str, state: AgentState, path: &str) -> AgentPane {
-        AgentPane { pane_id: id.into(), state, reported_state: state, path: path.into(), background: 0, since: 0, note: String::new(), title: String::new() }
+        AgentPane { pane_id: id.into(), state, reported_state: state, path: path.into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 }
     }
 
     fn state_with(agents: Vec<(&str, Vec<AgentPane>)>) -> PickerState {

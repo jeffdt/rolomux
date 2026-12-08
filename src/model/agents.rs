@@ -118,7 +118,7 @@ mod tests {
     use crate::store::Config;
 
     fn pane(id: &str, state: AgentState) -> AgentPane {
-        AgentPane { pane_id: id.into(), state, reported_state: state, path: format!("/p/{id}"), background: 0, since: 0, note: String::new(), title: String::new() }
+        AgentPane { pane_id: id.into(), state, reported_state: state, path: format!("/p/{id}"), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 }
     }
 
     /// Sessions `a` (window @1) and `b` (window @2), in that order.
