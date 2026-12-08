@@ -860,6 +860,7 @@ mod tests {
 
         let mut config = Config {
             groups: vec![Group { name: "WORK".into(), members: vec!["old-name".into()], ..Default::default() }],
+            server_start: 100,
             session_ids: HashMap::from([("old-name".to_string(), "$3".to_string())]),
             ..Default::default()
         };
@@ -874,6 +875,7 @@ mod tests {
         let tmux = FakeTmux::with_gather(Gathered {
             sessions: vec![sess_id("new-name", "$3")],
             current: None,
+            server_start: 100,
             ..Default::default()
         });
 

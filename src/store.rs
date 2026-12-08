@@ -569,9 +569,12 @@ impl Config {
         // A tracked name that's gone dark: if its last-known id now belongs to
         // a different live name, that's a plain-tmux rename, not a dead
         // session -- carry the tracking forward under the new name.
+        // Session ids are reissued after a restart, so a saved id matching a
+        // different live name is only a rename within the same server.
+        let same_server = self.server_start != 0 && self.server_start == server_start;
         let mut renames: HashMap<String, String> = HashMap::new();
         for name in self.tracked_names() {
-            if live_by_name.contains_key(name.as_str()) {
+            if !same_server || live_by_name.contains_key(name.as_str()) {
                 continue;
             }
             if let Some(id) = self.session_ids.get(&name) {
@@ -628,7 +631,6 @@ impl Config {
         let ids_changed = new_ids != self.session_ids;
         self.session_ids = new_ids;
 
-        let same_server = self.server_start != 0 && self.server_start == server_start;
         let windows_before = self.dormant_windows.clone();
         let panes_before = self.dormant_panes.clone();
         for w in &mut self.dormant_windows {
@@ -654,7 +656,10 @@ impl Config {
                 at_spot.map(|(s, i, id)| (s, *i, id))
             };
             if let Some((session, index, id)) = found {
-                new_dormant_windows.push(DormantWindow { session: session.clone(), index, id: id.clone() });
+                let entry = DormantWindow { session: session.clone(), index, id: id.clone() };
+                if !new_dormant_windows.contains(&entry) {
+                    new_dormant_windows.push(entry);
+                }
             }
         }
         self.dormant_windows = new_dormant_windows;
@@ -676,7 +681,10 @@ impl Config {
                 at_spot.map(|(s, w, pi, id)| (s, *w, *pi, id))
             };
             if let Some((session, window, pane, id)) = found {
-                new_dormant_panes.push(DormantPane { session: session.clone(), window, pane, id: id.clone() });
+                let entry = DormantPane { session: session.clone(), window, pane, id: id.clone() };
+                if !new_dormant_panes.contains(&entry) {
+                    new_dormant_panes.push(entry);
+                }
             }
         }
         self.dormant_panes = new_dormant_panes;
@@ -1477,6 +1485,54 @@ inbox = true
     }
 
     #[test]
+    fn same_server_rename_moves_dormant_window_and_pane() {
+        let mut cfg = Config {
+            dormant: vec!["old".into()],
+            session_ids: [("old".to_string(), "$3".to_string())].into(),
+            dormant_windows: vec![dw("old", 1, "@5")],
+            dormant_panes: vec![dp("old", 1, 0, "%5")],
+            server_start: 100,
+            ..Default::default()
+        };
+        cfg.reconcile(
+            &[("new".to_string(), "$3".to_string())],
+            &live_windows(&[("new", 1, "@5")]),
+            &live_panes(&[("new", 1, 0, "%5")]),
+            100,
+        );
+        assert_eq!(cfg.dormant_windows, vec![dw("new", 1, "@5")]);
+        assert_eq!(cfg.dormant_panes, vec![dp("new", 1, 0, "%5")]);
+    }
+
+    #[test]
+    fn restart_does_not_treat_reissued_session_id_as_rename() {
+        let mut cfg = Config {
+            dormant: vec!["old".into()],
+            session_ids: [("old".to_string(), "$12".to_string())].into(),
+            dormant_windows: vec![dw("old", 1, "@5")],
+            server_start: 100,
+            ..Default::default()
+        };
+        cfg.reconcile(
+            &[("b".to_string(), "$12".to_string())],
+            &live_windows(&[("b", 1, "@9")]),
+            &[],
+            200,
+        );
+        assert!(cfg.dormant_windows.is_empty());
+        assert!(cfg.groups.iter().all(|g| !g.members.contains(&"b".to_string())));
+        assert!(!cfg.dormant.contains(&"b".to_string()));
+    }
+
+    #[test]
+    fn saved_zero_server_start_matches_by_location() {
+        let mut cfg = Config { dormant_windows: vec![dw("a", 1, "@5")], ..Default::default() };
+        cfg.reconcile(&live_ids(&["a"]), &live_windows(&[("a", 1, "@9")]), &[], 200);
+        assert_eq!(cfg.dormant_windows, vec![dw("a", 1, "@9")]);
+        assert_eq!(cfg.server_start, 200);
+    }
+
+    #[test]
     fn server_start_change_reports_changed() {
         let mut cfg = Config { server_start: 100, ..Default::default() };
         assert!(cfg.reconcile(&[], &[], &[], 200));
@@ -1488,10 +1544,11 @@ inbox = true
     fn reconcile_detects_rename_via_session_id_and_preserves_group_membership() {
         let mut cfg = Config {
             groups: vec![Group { name: "WORK".into(), members: vec!["old-name".into()], ..Default::default() }],
+            server_start: 100,
             session_ids: HashMap::from([("old-name".to_string(), "$3".to_string())]),
             ..Default::default()
         };
-        let changed = cfg.reconcile(&[("new-name".to_string(), "$3".to_string())], &[], &[], 0);
+        let changed = cfg.reconcile(&[("new-name".to_string(), "$3".to_string())], &[], &[], 100);
         assert!(changed);
         assert_eq!(cfg.groups[0].members, vec!["new-name".to_string()]);
         assert_eq!(cfg.session_ids.get("new-name"), Some(&"$3".to_string()));
@@ -1503,9 +1560,10 @@ inbox = true
         let mut cfg = Config {
             dormant: vec!["old-name".into()],
             session_ids: HashMap::from([("old-name".to_string(), "$5".to_string())]),
+            server_start: 100,
             ..Default::default()
         };
-        let changed = cfg.reconcile(&[("new-name".to_string(), "$5".to_string())], &[], &[], 0);
+        let changed = cfg.reconcile(&[("new-name".to_string(), "$5".to_string())], &[], &[], 100);
         assert!(changed);
         assert_eq!(cfg.dormant, vec!["new-name".to_string()]);
     }
@@ -1515,9 +1573,10 @@ inbox = true
         let mut cfg = Config {
             expanded: vec!["old-name".into()],
             session_ids: HashMap::from([("old-name".to_string(), "$7".to_string())]),
+            server_start: 100,
             ..Default::default()
         };
-        let changed = cfg.reconcile(&[("new-name".to_string(), "$7".to_string())], &[], &[], 0);
+        let changed = cfg.reconcile(&[("new-name".to_string(), "$7".to_string())], &[], &[], 100);
         assert!(changed);
         assert_eq!(cfg.expanded, vec!["new-name".to_string()]);
     }
@@ -1565,10 +1624,11 @@ inbox = true
                 ("foo".to_string(), "$1".to_string()),
                 ("oldbar".to_string(), "$2".to_string()),
             ]),
+            server_start: 100,
             ..Default::default()
         };
         // "$2" died; "foo"/"$1" was renamed to "oldbar" via plain tmux.
-        cfg.reconcile(&[("oldbar".to_string(), "$1".to_string())], &[], &[], 0);
+        cfg.reconcile(&[("oldbar".to_string(), "$1".to_string())], &[], &[], 100);
         assert_eq!(cfg.groups[0].members, vec!["oldbar".to_string()]);
     }
 
