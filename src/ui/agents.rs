@@ -92,8 +92,10 @@ fn state_age(row: &AgentRow) -> String {
 /// Which optional leading columns every row reserves.
 #[derive(Clone, Copy)]
 struct LeadColumns {
-    /// The state glyph; shown unless sections already say the state.
+    /// The state glyph column.
     glyph: bool,
+    /// Only dormant rows fill the glyph column: live sections already say the state.
+    glyph_dormant_only: bool,
     /// The `●` slot marking the window the popup was opened from.
     here: bool,
 }
@@ -110,7 +112,7 @@ fn label_len(row: &AgentRow) -> usize {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// One agent row: jump number, state glyph (flat list only), the `●` for the
+/// One agent row: jump number, state glyph (flat and attention lists, and dormant rows), the `●` for the
 /// window you came from (whose session brightens and whose window name takes
 /// the state color), the session dimmed, the agent's window name, path, and the time in state right-aligned at the end.
 fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
@@ -136,8 +138,12 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
     if lead.glyph {
-        spans.push(Span::styled(AGENT_GLYPH, Style::default().fg(color)));
-        spans.push(Span::raw(" "));
+        if lead.glyph_dormant_only && !row.dormant {
+            spans.push(Span::raw("  "));
+        } else {
+            spans.push(Span::styled(AGENT_GLYPH, Style::default().fg(color)));
+            spans.push(Span::raw(" "));
+        }
     }
     if lead.here {
         spans.push(Span::styled(if row.here { "● " } else { "  " }, Style::default().fg(color)));
@@ -176,7 +182,8 @@ fn detail_lines(row: Option<&AgentRow>, width: usize) -> Vec<Line<'static>> {
 
 /// The footer hint. Toggle keys name what pressing them does: `f` reads `show`
 /// while focus mode hides agents (as in the tree), `s` the other sort order,
-/// `g` the other layout, `w` whether working agents are hidden or shown, `r` syncs agent state.
+/// `g` the layout after this one, `w` whether working agents are hidden or shown. `q` is
+/// left off to fit the card; it quits like `Esc` everywhere.
 fn agents_footer_hint(state: &PickerState) -> String {
     let focus = if state.focus_mode() { "show" } else { "focus" };
     let sort = if state.agents_oldest_first { "new" } else { "old" };
@@ -186,7 +193,7 @@ fn agents_footer_hint(state: &PickerState) -> String {
         AgentLayout::Flat => "states",
     };
     let working = if state.agents_hide_working { "show" } else { "hide" };
-    format!("1-9 · f {focus} · s {sort} · g {layout} · d park · w {working} · r ↻ · a tree · q quit")
+    format!("1-9 jump · f {focus} · s {sort} · g {layout} · d park · w {working} · r reload · a tree")
 }
 
 /// Draws the agent view: rows under per-state headers (or one flat list), plus the footer.
@@ -221,7 +228,8 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             .max()
             .unwrap_or(0);
         let age_width = rows.iter().map(|r| state_age(r).chars().count()).max().unwrap_or(0);
-        let lead = LeadColumns { glyph: state.agents_layout != AgentLayout::States, here: rows.iter().any(|r| r.here) };
+        let states = state.agents_layout == AgentLayout::States;
+        let lead = LeadColumns { glyph: !states || rows.iter().any(|r| r.dormant), glyph_dormant_only: states, here: rows.iter().any(|r| r.here) };
         let mut current: Option<Section> = None;
         for (i, row) in rows.iter().enumerate() {
             let section = Section::of(row, state.agents_layout);
@@ -547,7 +555,7 @@ mod tests {
 
     #[test]
     fn footer_lists_agent_view_keys() {
-        assert_eq!(agents_footer_hint(&mixed()), "1-9 · f focus · s old · g attention · d park · w hide · r ↻ · a tree · q quit");
+        assert_eq!(agents_footer_hint(&mixed()), "1-9 jump · f focus · s old · g attention · d park · w hide · r reload · a tree");
     }
 
     #[test]
@@ -613,10 +621,22 @@ mod tests {
     }
 
     #[test]
+    fn dormant_rows_show_state_glyph_in_states_layout() {
+        let mut st = with_layout(AgentLayout::States);
+        park_selected(&mut st);
+        let buf = render(&st, None);
+        let dormant = text_of(&buf)[row_with(&buf, "DORMANT") as usize + 1].clone();
+        assert!(dormant.contains(AGENT_GLYPH), "{dormant}");
+        let live = &text_of(&buf)[row_with(&buf, "gamma") as usize];
+        assert!(!live.contains(AGENT_GLYPH), "{live}");
+    }
+
+    #[test]
     fn footer_fits_card_width() {
         for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
             let mut st = with_layout(layout);
             st.toggle_agent_sort();
+            st.toggle_agent_hide_working();
             let hint = agents_footer_hint(&st);
             assert!(hint.chars().count() <= 78, "{layout:?}: {hint}");
         }
@@ -644,7 +664,7 @@ mod tests {
 
     fn detail_lines(buf: &Buffer) -> (String, String) {
         let t = text_of(buf);
-        let hint = row_with(buf, "1-9") as usize;
+        let hint = row_with(buf, "1-9 jump") as usize;
         (t[hint - 3].trim().to_string(), t[hint - 2].trim().to_string())
     }
 
@@ -677,7 +697,7 @@ mod tests {
         let noted_st = state_with(vec![("alpha", vec![noted("%1", AgentState::Done, "/a", 0, "Hi.")])]);
         let with_note = render(&noted_st, None);
         assert_eq!(detail_lines(&blank), (String::new(), String::new()));
-        assert_eq!(row_with(&blank, "1-9"), row_with(&with_note, "1-9"));
+        assert_eq!(row_with(&blank, "1-9 jump"), row_with(&with_note, "1-9 jump"));
     }
 
     #[test]

@@ -8,8 +8,8 @@ use crate::store::AgentLayout;
 
 impl PickerState {
     /// Agent panes the tree would show (focus mode hides dormant sessions and
-    /// windows here too), live agents before dormant ones, each sorted by the layout's sections (none when flat), then by
-    /// time in state (newest first unless `agents_oldest_first`); panes with no
+    /// windows here too), live agents before dormant ones, each sorted by the
+    /// layout's sections (none when flat), then by time in state (newest first unless `agents_oldest_first`); panes with no
     /// known start time keep tree order after those that have one.
     pub fn agent_rows(&self) -> Vec<AgentRow> {
         let mut rows: Vec<AgentRow> = self
