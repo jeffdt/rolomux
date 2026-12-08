@@ -119,6 +119,7 @@ pub enum AgentsInput {
     ToggleSort,
     ToggleLayout,
     ToggleHideWorking,
+    ToggleDormant,
     Refresh,
     Search,
     Quit,
@@ -129,7 +130,7 @@ pub enum AgentsInput {
 /// highlighted pane, `1`-`9` jump straight to a row, and `a`/`q`/`Esc` leave
 /// (`a` back to the tree, `q`/`Esc` out of the picker). `f` and `⇧F` toggle
 /// focus mode and peek, the same as in the tree. `s` flips the sort, `g`
-/// flips between sections and one flat list, `r` refreshes agent state, and
+/// cycles the layout, `d` parks or unparks the agent, `r` refreshes agent state, and
 /// `/` opens search.
 pub fn map_agents_key(key: KeyEvent) -> AgentsInput {
     match key.code {
@@ -138,6 +139,7 @@ pub fn map_agents_key(key: KeyEvent) -> AgentsInput {
         KeyCode::Char('s') => AgentsInput::ToggleSort,
         KeyCode::Char('g') => AgentsInput::ToggleLayout,
         KeyCode::Char('w') => AgentsInput::ToggleHideWorking,
+        KeyCode::Char('d') => AgentsInput::ToggleDormant,
         KeyCode::Char('r') => AgentsInput::Refresh,
         KeyCode::Char('/') => AgentsInput::Search,
         KeyCode::Char('j') | KeyCode::Down => AgentsInput::Down,
@@ -395,6 +397,11 @@ mod tests {
         assert_eq!(map_agents_key(key(KeyCode::Char('q'))), AgentsInput::Quit);
         assert_eq!(map_agents_key(key(KeyCode::Esc)), AgentsInput::Quit);
         assert_eq!(map_agents_key(key(KeyCode::Char('x'))), AgentsInput::None);
+    }
+
+    #[test]
+    fn d_toggles_agent_dormant() {
+        assert_eq!(map_agents_key(key(KeyCode::Char('d'))), AgentsInput::ToggleDormant);
     }
 
     #[test]

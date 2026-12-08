@@ -13,20 +13,49 @@ const DETAIL_INDENT: usize = 7;
 const PATH_GAP: &str = "   ";
 
 
-/// Header text for a state's section.
-fn section_title(state: AgentState) -> &'static str {
-    match state {
-        AgentState::Waiting => "BLOCKED",
-        AgentState::Done => "DONE",
-        AgentState::Working => "WORKING",
+/// A section of the agent list, as its header names it.
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    State(AgentState),
+    NeedsAttention,
+    Dormant,
+}
+
+impl Section {
+    fn of(row: &AgentRow, layout: AgentLayout) -> Option<Self> {
+        match layout {
+            _ if row.dormant => (layout != AgentLayout::Flat).then_some(Self::Dormant),
+            AgentLayout::States => Some(Self::State(row.state)),
+            AgentLayout::Attention if row.state == AgentState::Working => Some(Self::State(AgentState::Working)),
+            AgentLayout::Attention => Some(Self::NeedsAttention),
+            AgentLayout::Flat => None,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::State(AgentState::Waiting) => "BLOCKED",
+            Self::State(AgentState::Done) => "DONE",
+            Self::State(AgentState::Working) => "WORKING",
+            Self::NeedsAttention => "NEEDS ATTENTION",
+            Self::Dormant => "DORMANT",
+        }
+    }
+
+    fn color(self) -> Color {
+        match self {
+            Self::State(state) => agent_color(state),
+            Self::NeedsAttention => Color::Red,
+            Self::Dormant => Color::DarkGray,
+        }
     }
 }
 
 /// A section header styled like the tree's group headers: the bold title
-/// flush left, then a rule in the state color running to the edge.
-fn section_header(state: AgentState, width: usize) -> ListItem<'static> {
-    let title = section_title(state);
-    let color = agent_color(state);
+/// flush left, then a rule in the section color running to the edge.
+fn section_header(section: Section, width: usize) -> ListItem<'static> {
+    let title = section.title();
+    let color = section.color();
     let rule_len = width.saturating_sub(title.chars().count() + 2);
     ListItem::new(Line::from(vec![
         Span::styled(title, Style::default().fg(color).add_modifier(Modifier::BOLD)),
@@ -63,7 +92,7 @@ fn state_age(row: &AgentRow) -> String {
 /// Which optional leading columns every row reserves.
 #[derive(Clone, Copy)]
 struct LeadColumns {
-    /// The state glyph; only the flat list needs it, sections already say the state.
+    /// The state glyph; shown unless sections already say the state.
     glyph: bool,
     /// The `●` slot marking the window the popup was opened from.
     here: bool,
@@ -147,13 +176,17 @@ fn detail_lines(row: Option<&AgentRow>, width: usize) -> Vec<Line<'static>> {
 
 /// The footer hint. Toggle keys name what pressing them does: `f` reads `show`
 /// while focus mode hides agents (as in the tree), `s` the other sort order,
-/// `g` the other layout, `w` whether working agents are hidden or shown, `r` reloads agent state.
+/// `g` the other layout, `w` whether working agents are hidden or shown, `r` syncs agent state.
 fn agents_footer_hint(state: &PickerState) -> String {
     let focus = if state.focus_mode() { "show" } else { "focus" };
-    let sort = if state.agents_oldest_first { "newest" } else { "oldest" };
-    let layout = if state.agents_layout == AgentLayout::Flat { "group" } else { "flat" };
+    let sort = if state.agents_oldest_first { "new" } else { "old" };
+    let layout = match state.agents_layout {
+        AgentLayout::States => "attention",
+        AgentLayout::Attention => "flat",
+        AgentLayout::Flat => "states",
+    };
     let working = if state.agents_hide_working { "show" } else { "hide" };
-    format!("1-9 jump · f {focus} · s {sort} · g {layout} · w {working} · r reload · a tree · q quit")
+    format!("1-9 · f {focus} · s {sort} · g {layout} · d park · w {working} · r ↻ · a tree · q quit")
 }
 
 /// Draws the agent view: rows under per-state headers (or one flat list), plus the footer.
@@ -188,15 +221,16 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             .max()
             .unwrap_or(0);
         let age_width = rows.iter().map(|r| state_age(r).chars().count()).max().unwrap_or(0);
-        let lead = LeadColumns { glyph: state.agents_layout == AgentLayout::Flat, here: rows.iter().any(|r| r.here) };
-        let mut current: Option<AgentState> = None;
+        let lead = LeadColumns { glyph: state.agents_layout != AgentLayout::States, here: rows.iter().any(|r| r.here) };
+        let mut current: Option<Section> = None;
         for (i, row) in rows.iter().enumerate() {
-            if state.agents_layout != AgentLayout::Flat && current != Some(row.state) {
+            let section = Section::of(row, state.agents_layout);
+            if let Some(section) = section.filter(|s| current != Some(*s)) {
                 if current.is_some() {
                     items.push(ListItem::new(Line::from("")));
                 }
-                current = Some(row.state);
-                items.push(section_header(row.state, chunks[0].width as usize));
+                current = Some(section);
+                items.push(section_header(section, chunks[0].width as usize));
             }
             let selected = i == state.agent_cursor();
             if selected {
@@ -513,8 +547,7 @@ mod tests {
 
     #[test]
     fn footer_lists_agent_view_keys() {
-        let text = text_of(&render(&mixed(), None)).join("\n");
-        assert!(text.contains("1-9 jump · f focus · s oldest · g flat · w hide · r reload · a tree · q quit"), "{text}");
+        assert_eq!(agents_footer_hint(&mixed()), "1-9 · f focus · s old · g attention · d park · w hide · r ↻ · a tree · q quit");
     }
 
     #[test]
@@ -524,7 +557,7 @@ mod tests {
         st.agents_layout = AgentLayout::Flat;
         st.toggle_agent_hide_working();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(text.contains("s newest · g group · w show"));
+        assert!(text.contains("s new · g states · d park · w show"));
     }
 
     #[test]
@@ -533,6 +566,68 @@ mod tests {
         st.toggle_agent_hide_working();
         let text = text_of(&render(&st, None)).join("\n");
         assert!(text.contains("no blocked or done agents") && text.contains("working agents are hidden"));
+    }
+
+    fn with_layout(layout: AgentLayout) -> PickerState {
+        let mut st = mixed();
+        st.agents_layout = layout;
+        st
+    }
+
+    fn park_selected(st: &mut PickerState) {
+        st.toggle_agent_dormant();
+    }
+
+    #[test]
+    fn attention_layout_headers() {
+        let text = text_of(&render(&with_layout(AgentLayout::Attention), None)).join("\n");
+        assert!(text.contains("NEEDS ATTENTION") && text.contains("WORKING"));
+        assert!(!text.contains("BLOCKED") && !text.contains("DONE"));
+        assert!(row_with(&render(&with_layout(AgentLayout::Attention), None), "NEEDS ATTENTION") < row_with(&render(&with_layout(AgentLayout::Attention), None), "WORKING"));
+    }
+
+    #[test]
+    fn dormant_section_header_after_live_sections() {
+        for layout in [AgentLayout::States, AgentLayout::Attention] {
+            let mut st = with_layout(layout);
+            park_selected(&mut st);
+            let buf = render(&st, None);
+            let dormant = row_with(&buf, "DORMANT");
+            assert!(dormant > row_with(&buf, "WORKING"), "{layout:?}");
+            let x = (0..buf.area.width).find(|x| buf[(*x, dormant)].symbol() == "D").unwrap();
+            assert_eq!(buf[(x, dormant)].fg, Color::DarkGray);
+        }
+    }
+
+    #[test]
+    fn flat_layout_has_no_dormant_header() {
+        let mut st = with_layout(AgentLayout::Flat);
+        park_selected(&mut st);
+        assert!(!text_of(&render(&st, None)).join("\n").contains("DORMANT"));
+    }
+
+    #[test]
+    fn attention_rows_show_state_glyph() {
+        let buf = render(&with_layout(AgentLayout::Attention), None);
+        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("{AGENT_GLYPH} gamma")));
+    }
+
+    #[test]
+    fn footer_fits_card_width() {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let mut st = with_layout(layout);
+            st.toggle_agent_sort();
+            let hint = agents_footer_hint(&st);
+            assert!(hint.chars().count() <= 78, "{layout:?}: {hint}");
+        }
+    }
+
+    #[test]
+    fn footer_names_next_layout() {
+        for (layout, label) in [(AgentLayout::States, "g attention"), (AgentLayout::Attention, "g flat"), (AgentLayout::Flat, "g states")] {
+            let hint = agents_footer_hint(&with_layout(layout));
+            assert!(hint.contains(label) && hint.contains("d park"), "{hint}");
+        }
     }
 
     #[test]
@@ -549,7 +644,7 @@ mod tests {
 
     fn detail_lines(buf: &Buffer) -> (String, String) {
         let t = text_of(buf);
-        let hint = row_with(buf, "1-9 jump") as usize;
+        let hint = row_with(buf, "1-9") as usize;
         (t[hint - 3].trim().to_string(), t[hint - 2].trim().to_string())
     }
 
@@ -582,7 +677,7 @@ mod tests {
         let noted_st = state_with(vec![("alpha", vec![noted("%1", AgentState::Done, "/a", 0, "Hi.")])]);
         let with_note = render(&noted_st, None);
         assert_eq!(detail_lines(&blank), (String::new(), String::new()));
-        assert_eq!(row_with(&blank, "1-9 jump"), row_with(&with_note, "1-9 jump"));
+        assert_eq!(row_with(&blank, "1-9"), row_with(&with_note, "1-9"));
     }
 
     #[test]

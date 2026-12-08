@@ -8,7 +8,7 @@ use crate::store::AgentLayout;
 
 impl PickerState {
     /// Agent panes the tree would show (focus mode hides dormant sessions and
-    /// windows here too), sorted by urgency unless the view is flat, then by
+    /// windows here too), live agents before dormant ones, each sorted by the layout's sections (none when flat), then by
     /// time in state (newest first unless `agents_oldest_first`); panes with no
     /// known start time keep tree order after those that have one.
     pub fn agent_rows(&self) -> Vec<AgentRow> {
@@ -37,12 +37,17 @@ impl PickerState {
             rows.retain(|r| r.state != AgentState::Working);
         }
         let sign = if self.agents_oldest_first { 1 } else { -1 };
-        rows.sort_by_key(|r| (if self.agents_layout == AgentLayout::Flat { None } else { Some(r.state) }, r.since == 0, sign * r.since));
+        let layout = self.agents_layout;
+        let section = |r: &AgentRow| match layout {
+            AgentLayout::States => Some(r.state as u8),
+            AgentLayout::Attention => Some((r.state == AgentState::Working) as u8),
+            AgentLayout::Flat => None,
+        };
+        rows.sort_by_key(|r| (r.dormant, section(r), r.since == 0, sign * r.since));
         rows
     }
 
     /// Parks the selected agent, or brings it back if already parked, keeping it selected.
-    #[allow(dead_code)] // wired to a key in the agent view next
     pub fn toggle_agent_dormant(&mut self) {
         let Some(id) = self.agent_rows().into_iter().nth(self.agent_cursor).map(|r| r.pane_id) else { return };
         self.keep_agent_selected(|st| {
@@ -212,7 +217,6 @@ mod tests {
     fn focus_toggle_keeps_the_selected_agent_when_it_stays_visible() {
         let mut st = mixed();
         st.enter_agents();
-        st.agent_move(1);
         st.dormant.insert("a".into());
         st.toggle_focus_mode();
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%3");
@@ -235,6 +239,27 @@ mod tests {
         let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
         assert_eq!(ids.len(), 3);
         assert!(!ids.contains(&"%2".to_string()));
+    }
+
+    #[test]
+    fn attention_layout_interleaves_blocked_and_done_by_time() {
+        let at = |id, state, since| AgentPane { since, ..pane(id, state) };
+        let mut st = two_sessions(vec![at("%1", AgentState::Done, 300), at("%2", AgentState::Waiting, 200), at("%3", AgentState::Working, 900)], vec![]);
+        st.agents_layout = AgentLayout::Attention;
+        let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
+        assert_eq!(ids, ["%1", "%2", "%3"]);
+    }
+
+    #[test]
+    fn dormant_rows_sort_last_in_every_layout() {
+        let at = |id, state, since| AgentPane { since, ..pane(id, state) };
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let mut st = two_sessions(vec![at("%1", AgentState::Waiting, 900), at("%2", AgentState::Working, 100)], vec![]);
+            st.agents_layout = layout;
+            st.dormant_panes.insert("%1".into());
+            let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
+            assert_eq!(ids, ["%2", "%1"], "{layout:?}");
+        }
     }
 
     #[test]

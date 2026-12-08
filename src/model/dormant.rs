@@ -58,7 +58,7 @@ impl PickerState {
     }
 
     /// Blocked (waiting) agents that focus mode currently hides, in hidden
-    /// sessions or hidden windows, so the footer can say something needs you.
+    /// sessions, hidden windows or dormant panes, so the footer can say something needs you.
     pub fn hidden_blocked_count(&self) -> usize {
         if !self.focus_mode() {
             return 0;
@@ -66,8 +66,10 @@ impl PickerState {
         self.all
             .iter()
             .flat_map(|s| s.windows.iter().map(move |w| (s, w)))
-            .filter(|(s, w)| !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, w.active))
-            .flat_map(|(_, w)| self.window_agents(w))
+            .flat_map(|(s, w)| {
+                let hidden_window = !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, w.active);
+                self.window_agents(w).iter().filter(move |a| hidden_window || self.is_pane_dormant(&a.pane_id))
+            })
             .filter(|a| a.state == AgentState::Waiting)
             .count()
     }
@@ -600,6 +602,18 @@ mod tests {
         state.undormant_session();
         assert!(!state.is_pane_dormant("%1"));
         assert!(state.is_pane_dormant("%2"));
+    }
+
+    #[test]
+    fn hidden_blocked_count_includes_pane_dormant_agents() {
+        let mut state = PickerState::build(vec![s("a", 30, 1)], &Config { groups: vec![], ..Default::default() });
+        let pane = |id: &str| AgentPane { pane_id: id.into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
+        state.all[0].windows[0].id = "@1".into();
+        state.set_agents([("@1".to_string(), vec![pane("%1"), pane("%2")])].into_iter().collect());
+        state.dormant_panes.insert("%1".into());
+        assert_eq!(state.hidden_blocked_count(), 0);
+        state.toggle_focus_mode();
+        assert_eq!(state.hidden_blocked_count(), 1);
     }
 
     #[test]
