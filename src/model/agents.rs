@@ -241,6 +241,7 @@ mod tests {
         st.enter_agents();
         st.agent_move(2);
         st.toggle_agent_layout();
+        st.toggle_agent_layout();
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%1");
         st.toggle_agent_sort();
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%1");

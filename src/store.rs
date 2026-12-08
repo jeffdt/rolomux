@@ -75,6 +75,17 @@ pub enum AgentLayout {
     Flat,
 }
 
+impl AgentLayout {
+    /// Parses a stored layout name, falling back to the default for anything unrecognized.
+    pub fn from_config_str(s: &str) -> AgentLayout {
+        match s {
+            "attention" => AgentLayout::Attention,
+            "flat" => AgentLayout::Flat,
+            _ => AgentLayout::States,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub groups: Vec<Group>,
@@ -290,7 +301,7 @@ struct RawConfig {
     #[serde(default)]
     agents_flat: bool,
     #[serde(default)]
-    agents_layout: Option<AgentLayout>,
+    agents_layout: Option<String>,
     #[serde(default)]
     agents_hide_working: bool,
     #[serde(default)]
@@ -425,7 +436,7 @@ impl Config {
         let agents_layout = if raw.config_version < 6 {
             if raw.agents_flat { AgentLayout::Flat } else { AgentLayout::States }
         } else {
-            raw.agents_layout.unwrap_or_default()
+            raw.agents_layout.as_deref().map(AgentLayout::from_config_str).unwrap_or_default()
         };
         Config {
             groups,
@@ -1662,6 +1673,16 @@ inbox = true
             "config_version = 99\nagents_layout = \"attention\"\nagents_flat = true\n",
         );
         assert_eq!(cfg.agents_layout, AgentLayout::Attention);
+    }
+
+    #[test]
+    fn unknown_agents_layout_value_falls_back_without_losing_groups() {
+        let cfg = load_toml(
+            "layout-bogus",
+            "config_version = 6\nagents_layout = \"bogus\"\n\n[[groups]]\nname = \"WORK\"\nmembers = [\"a\"]\n",
+        );
+        assert_eq!(cfg.agents_layout, AgentLayout::States);
+        assert!(cfg.groups.iter().any(|g| g.name == "WORK" && g.members == ["a"]));
     }
 
     #[test]
