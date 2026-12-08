@@ -570,11 +570,12 @@ impl Config {
         // a different live name, that's a plain-tmux rename, not a dead
         // session -- carry the tracking forward under the new name.
         // Session ids are reissued after a restart, so a saved id matching a
-        // different live name is only a rename within the same server.
+        // different live name is only a rename within the same server. An
+        // unknown saved start (0) keeps the pre-upgrade rename behavior.
         let same_server = self.server_start != 0 && self.server_start == server_start;
         let mut renames: HashMap<String, String> = HashMap::new();
         for name in self.tracked_names() {
-            if !same_server || live_by_name.contains_key(name.as_str()) {
+            if !(same_server || self.server_start == 0) || live_by_name.contains_key(name.as_str()) {
                 continue;
             }
             if let Some(id) = self.session_ids.get(&name) {
@@ -1530,6 +1531,17 @@ inbox = true
         cfg.reconcile(&live_ids(&["a"]), &live_windows(&[("a", 1, "@9")]), &[], 200);
         assert_eq!(cfg.dormant_windows, vec![dw("a", 1, "@9")]);
         assert_eq!(cfg.server_start, 200);
+    }
+
+    #[test]
+    fn saved_zero_server_start_still_detects_rename() {
+        let mut cfg = Config {
+            groups: vec![Group { name: "WORK".into(), members: vec!["a".into()], ..Default::default() }],
+            session_ids: HashMap::from([("a".to_string(), "$3".to_string())]),
+            ..Default::default()
+        };
+        cfg.reconcile(&[("b".to_string(), "$3".to_string())], &[], &[], 200);
+        assert_eq!(cfg.groups[0].members, vec!["b".to_string()]);
     }
 
     #[test]
