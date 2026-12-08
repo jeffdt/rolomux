@@ -49,10 +49,14 @@ impl PickerState {
 
     /// Parks the selected agent, or brings it back if already parked, keeping it selected.
     pub fn toggle_agent_dormant(&mut self) {
-        let Some(id) = self.agent_rows().into_iter().nth(self.agent_cursor).map(|r| r.pane_id) else { return };
+        let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };
+        let id = row.pane_id;
+        if row.dormant && !self.is_pane_dormant(&id) {
+            return;
+        }
         self.keep_agent_selected(|st| {
-            if !st.dormant_panes.remove(&id) {
-                st.dormant_panes.insert(id.clone());
+            if st.dormant_panes.remove(&id).is_none() {
+                st.dormant_panes.insert(id.clone(), row.since);
             }
         });
         self.dirty = true;
@@ -225,7 +229,7 @@ mod tests {
     #[test]
     fn pane_dormant_marks_only_that_agent() {
         let mut st = mixed();
-        st.dormant_panes.insert("%2".into());
+        st.dormant_panes.insert("%2".into(), 0);
         let rows = st.agent_rows();
         assert_eq!(rows.len(), 4);
         assert!(rows.iter().all(|r| r.dormant == (r.pane_id == "%2")));
@@ -234,7 +238,7 @@ mod tests {
     #[test]
     fn focus_mode_hides_pane_dormant_agent() {
         let mut st = mixed();
-        st.dormant_panes.insert("%2".into());
+        st.dormant_panes.insert("%2".into(), 0);
         st.toggle_focus_mode();
         let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
         assert_eq!(ids.len(), 3);
@@ -256,7 +260,7 @@ mod tests {
         for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
             let mut st = two_sessions(vec![at("%1", AgentState::Waiting, 900), at("%2", AgentState::Working, 100)], vec![]);
             st.agents_layout = layout;
-            st.dormant_panes.insert("%1".into());
+            st.dormant_panes.insert("%1".into(), 0);
             let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
             assert_eq!(ids, ["%2", "%1"], "{layout:?}");
         }
@@ -273,6 +277,54 @@ mod tests {
         st.toggle_agent_dormant();
         assert!(!st.is_pane_dormant(&id));
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, id);
+    }
+
+    fn at_since(since: i64) -> impl Fn(&str, AgentState) -> AgentPane {
+        move |id, state| AgentPane { since, ..pane(id, state) }
+    }
+
+    #[test]
+    fn park_ends_when_agent_state_changes() {
+        let mut st = two_sessions(vec![at_since(100)("%1", AgentState::Waiting)], vec![]);
+        st.agent_cursor = 0;
+        st.toggle_agent_dormant();
+        assert!(st.is_pane_dormant("%1"));
+        st.refresh_agents([("@1".to_string(), vec![at_since(200)("%1", AgentState::Done)])].into_iter().collect());
+        assert!(!st.is_pane_dormant("%1"));
+        let mut out = Config::default();
+        st.apply_to_config(&mut out);
+        assert!(out.dormant_panes.is_empty());
+    }
+
+    #[test]
+    fn park_survives_refresh_with_same_since() {
+        let mut st = two_sessions(vec![at_since(100)("%1", AgentState::Waiting)], vec![]);
+        st.toggle_agent_dormant();
+        st.refresh_agents([("@1".to_string(), vec![at_since(100)("%1", AgentState::Waiting)])].into_iter().collect());
+        assert!(st.is_pane_dormant("%1"));
+        let mut out = Config::default();
+        st.apply_to_config(&mut out);
+        assert_eq!(out.dormant_panes.len(), 1);
+        assert_eq!(out.dormant_panes[0].since, 100);
+    }
+
+    #[test]
+    fn park_kept_while_agent_not_reporting() {
+        let mut st = two_sessions(vec![at_since(100)("%1", AgentState::Waiting)], vec![]);
+        st.toggle_agent_dormant();
+        st.refresh_agents(Default::default());
+        assert!(st.is_pane_dormant("%1"));
+        st.refresh_agents([("@1".to_string(), vec![at_since(100)("%1", AgentState::Waiting)])].into_iter().collect());
+        assert!(st.is_pane_dormant("%1"));
+    }
+
+    #[test]
+    fn d_on_agent_dormant_via_session_does_nothing() {
+        let mut st = mixed();
+        st.dormant.insert("a".into());
+        st.agent_cursor = st.agent_rows().iter().position(|r| r.session == "a").unwrap();
+        st.toggle_agent_dormant();
+        assert!(st.dormant_panes.is_empty());
     }
 
     #[test]

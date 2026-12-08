@@ -57,7 +57,8 @@ pub struct PickerState {
     pub passed_through: HashSet<String>,
     dormant: HashSet<String>,
     dormant_windows: HashSet<(String, u32)>,
-    dormant_panes: HashSet<String>,
+    /// Parked agent panes by pane id, with the agent's `since` when parked.
+    dormant_panes: HashMap<String, i64>,
     focus_mode: bool,
     /// Session-only suspension of focus mode; never persisted.
     peeking: bool,
@@ -189,7 +190,7 @@ impl PickerState {
                 .iter()
                 .map(|w| (w.session.clone(), w.index))
                 .collect(),
-            dormant_panes: config.dormant_panes.iter().map(|p| p.id.clone()).collect(),
+            dormant_panes: config.dormant_panes.iter().map(|p| (p.id.clone(), p.since)).collect(),
             focus_mode: match config.start_focus_mode {
                 StartFocusMode::Remember => config.focus_mode,
                 StartFocusMode::Always => true,
@@ -478,18 +479,18 @@ impl PickerState {
                 crate::store::DormantWindow { session: session.clone(), index: *index, id }
             })
             .collect();
-        let mut panes: Vec<&String> = self.dormant_panes.iter().collect();
+        let mut panes: Vec<(&String, &i64)> = self.dormant_panes.iter().collect();
         panes.sort();
         config.dormant_panes = panes
             .into_iter()
-            .filter_map(|id| {
+            .filter_map(|(id, &since)| {
                 let live = self.all.iter().find_map(|s| {
                     s.windows.iter().find_map(|w| {
                         let a = self.window_agents(w).iter().find(|a| &a.pane_id == id)?;
-                        Some(crate::store::DormantPane { session: s.name.clone(), window: w.index, pane: a.pane_index, id: id.clone() })
+                        Some(crate::store::DormantPane { session: s.name.clone(), window: w.index, pane: a.pane_index, id: id.clone(), since })
                     })
                 });
-                live.or_else(|| config.dormant_panes.iter().find(|p| &p.id == id).cloned())
+                live.or_else(|| config.dormant_panes.iter().find(|p| &p.id == id).cloned().map(|p| crate::store::DormantPane { since, ..p }))
             })
             .collect();
         config.focus_mode = self.focus_mode;
@@ -611,9 +612,16 @@ impl PickerState {
         }
     }
 
-    /// Replace the per-window agent panes from the latest gather.
+    /// Replace the per-window agent panes from the latest gather, ending any
+    /// park whose agent has changed state since it was parked.
     pub fn set_agents(&mut self, agents: HashMap<String, Vec<AgentPane>>) {
         self.agents = agents;
+        let live: HashMap<&str, i64> = self.agents.values().flatten().map(|a| (a.pane_id.as_str(), a.since)).collect();
+        let before = self.dormant_panes.len();
+        self.dormant_panes.retain(|id, since| live.get(id.as_str()).is_none_or(|s| s == since));
+        if self.dormant_panes.len() != before {
+            self.dirty = true;
+        }
     }
 
     /// Agent panes in `win`, in tmux pane order; empty when none.
@@ -627,7 +635,7 @@ impl PickerState {
     /// Whether the agent pane `pane_id` is marked dormant, independent of its
     /// window's and session's own flags.
     pub fn is_pane_dormant(&self, pane_id: &str) -> bool {
-        self.dormant_panes.contains(pane_id)
+        self.dormant_panes.contains_key(pane_id)
     }
 
     /// Whether `agent` in window `win` of session `session` is dormant through
@@ -1104,9 +1112,13 @@ mod tests {
     #[test]
     fn dormant_panes_round_trip_through_config() {
         let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Done), ("%2", AgentState::Waiting)])]);
+        state.all[0].windows[0].index = 3;
+        for a in state.agents.get_mut("@1").unwrap() {
+            a.pane_index = if a.pane_id == "%2" { 5 } else { 4 };
+        }
         let cfg = Config {
             groups: vec![],
-            dormant_panes: vec![crate::store::DormantPane { session: "a".into(), window: 0, pane: 0, id: "%2".into() }],
+            dormant_panes: vec![crate::store::DormantPane { session: "a".into(), window: 3, pane: 5, id: "%2".into(), since: 0 }],
             ..Default::default()
         };
         let agents = std::mem::take(&mut state.agents);
@@ -1124,10 +1136,9 @@ mod tests {
 
     #[test]
     fn dormant_pane_not_among_current_agents_keeps_its_config_entry() {
-        let state = agent_state(vec![("@1", vec![])]);
-        let mut state = state;
-        state.dormant_panes.insert("%9".into());
-        let kept = crate::store::DormantPane { session: "a".into(), window: 4, pane: 2, id: "%9".into() };
+        let mut state = agent_state(vec![("@1", vec![])]);
+        state.dormant_panes.insert("%9".into(), 0);
+        let kept = crate::store::DormantPane { session: "a".into(), window: 4, pane: 2, id: "%9".into(), since: 0 };
         let mut out = Config { dormant_panes: vec![kept.clone()], ..Default::default() };
         state.apply_to_config(&mut out);
         assert_eq!(out.dormant_panes, vec![kept]);
@@ -1136,7 +1147,7 @@ mod tests {
     #[test]
     fn session_badges_put_dormant_last() {
         let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Waiting), ("%2", AgentState::Done)])]);
-        state.dormant_panes.insert("%1".into());
+        state.dormant_panes.insert("%1".into(), 0);
         assert_eq!(
             state.session_agent_states(&state.all[0]),
             vec![(AgentState::Done, false), (AgentState::Waiting, true)]

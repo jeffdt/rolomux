@@ -381,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn state_glyph_shows_only_in_the_flat_list() {
+    fn state_glyph_is_hidden_in_the_states_layout_and_shown_in_flat() {
         let mut st = mixed();
         assert!(!text_of(&render(&st, None)).join("\n").contains(AGENT_GLYPH));
         st.agents_layout = AgentLayout::Flat;

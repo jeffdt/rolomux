@@ -52,7 +52,8 @@ pub struct DormantWindow {
 /// A single pane-level dormant entry: `session`/`window`/`pane` locate it by
 /// index, and `id` (tmux `#{pane_id}`) lets `reconcile` recover it after
 /// indexes shift. `#[serde(default)]` on `id` so a hand-edited entry missing
-/// it loads cleanly.
+/// it loads cleanly. `since` is the agent's own `since` when it was parked;
+/// the park ends once the agent reports a different one.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DormantPane {
     pub session: String,
@@ -60,6 +61,8 @@ pub struct DormantPane {
     pub pane: u32,
     #[serde(default)]
     pub id: String,
+    #[serde(default)]
+    pub since: i64,
 }
 
 /// How the agent view arranges its rows.
@@ -682,7 +685,7 @@ impl Config {
                 at_spot.map(|(s, w, pi, id)| (s, *w, *pi, id))
             };
             if let Some((session, window, pane, id)) = found {
-                let entry = DormantPane { session: session.clone(), window, pane, id: id.clone() };
+                let entry = DormantPane { session: session.clone(), window, pane, id: id.clone(), since: p.since };
                 if !new_dormant_panes.contains(&entry) {
                     new_dormant_panes.push(entry);
                 }
@@ -1423,7 +1426,7 @@ inbox = true
     }
 
     fn dp(session: &str, window: u32, pane: u32, id: &str) -> DormantPane {
-        DormantPane { session: session.into(), window, pane, id: id.into() }
+        DormantPane { session: session.into(), window, pane, id: id.into(), since: 0 }
     }
 
     #[test]
@@ -1887,16 +1890,32 @@ inbox = true
     }
 
     #[test]
+    fn dormant_pane_without_since_loads_as_zero() {
+        let dir = std::env::temp_dir().join(format!("rolomux-dormant-pane-since-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "config_version = 6\n\n[[dormant_panes]]\nsession = \"a\"\nwindow = 1\npane = 2\nid = \"%5\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load_from(&path);
+        assert_eq!(cfg.dormant_panes.len(), 1);
+        assert_eq!(cfg.dormant_panes[0].since, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn dormant_panes_and_server_start_round_trip() {
         let dir = std::env::temp_dir().join(format!("rolomux-dormant-panes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         let cfg = Config {
             dormant_panes: vec![
-                DormantPane { session: "work".into(), window: 1, pane: 0, id: "%5".into() },
-                DormantPane { session: "work".into(), window: 0, pane: 2, id: "%3".into() },
-                DormantPane { session: "work".into(), window: 0, pane: 1, id: "%2".into() },
-                DormantPane { session: "alpha".into(), window: 4, pane: 0, id: "%9".into() },
+                DormantPane { session: "work".into(), window: 1, pane: 0, id: "%5".into(), since: 10 },
+                DormantPane { session: "work".into(), window: 0, pane: 2, id: "%3".into(), since: 20 },
+                DormantPane { session: "work".into(), window: 0, pane: 1, id: "%2".into(), since: 30 },
+                DormantPane { session: "alpha".into(), window: 4, pane: 0, id: "%9".into(), since: 40 },
             ],
             server_start: 1_700_000_000,
             agents_layout: AgentLayout::Attention,
@@ -1908,6 +1927,7 @@ inbox = true
             reloaded.dormant_panes.iter().map(|p| (p.session.as_str(), p.window, p.pane)).collect();
         assert_eq!(keys, vec![("alpha", 4, 0), ("work", 0, 1), ("work", 0, 2), ("work", 1, 0)]);
         assert_eq!(reloaded.dormant_panes[1].id, "%2");
+        assert_eq!(reloaded.dormant_panes.iter().map(|p| p.since).collect::<Vec<_>>(), vec![40, 30, 20, 10]);
         assert_eq!(reloaded.server_start, 1_700_000_000);
         assert_eq!(reloaded.agents_layout, AgentLayout::Attention);
         std::fs::remove_dir_all(&dir).ok();

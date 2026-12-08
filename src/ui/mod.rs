@@ -912,8 +912,8 @@ fn header_item(state: &PickerState, gi: usize, width: u16, color: Color) -> List
     ListItem::new(Line::from(spans))
 }
 
-/// Badges for a window row: its agents' states in pane order, or none when
-/// the agent badges setting is off.
+/// Badges for a window row: its agents' states in pane order, dormant ones
+/// last, or none when the agent badges setting is off.
 fn window_agent_states(state: &PickerState, sess: &Session, win: &Window) -> Vec<(AgentState, bool)> {
     if !state.agent_badges {
         return Vec::new();

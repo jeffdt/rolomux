@@ -597,7 +597,7 @@ mod tests {
                 })
                 .collect(),
         );
-        state.dormant_panes.extend(["%1".to_string(), "%2".to_string()]);
+        state.dormant_panes.extend([("%1".to_string(), 0), ("%2".to_string(), 0)]);
         state.focus_session("a");
         state.undormant_session();
         assert!(!state.is_pane_dormant("%1"));
@@ -610,7 +610,7 @@ mod tests {
         let pane = |id: &str| AgentPane { pane_id: id.into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
         state.all[0].windows[0].id = "@1".into();
         state.set_agents([("@1".to_string(), vec![pane("%1"), pane("%2")])].into_iter().collect());
-        state.dormant_panes.insert("%1".into());
+        state.dormant_panes.insert("%1".into(), 0);
         assert_eq!(state.hidden_blocked_count(), 0);
         state.toggle_focus_mode();
         assert_eq!(state.hidden_blocked_count(), 1);
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn undormant_all_clears_panes() {
         let mut state = PickerState::build(vec![s("a", 30, 1)], &Config { groups: vec![], ..Default::default() });
-        state.dormant_panes.insert("%1".into());
+        state.dormant_panes.insert("%1".into(), 0);
         state.undormant_all();
         assert!(!state.is_pane_dormant("%1"));
     }
