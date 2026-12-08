@@ -17,7 +17,7 @@ impl PickerState {
             .into_iter()
             .flat_map(|sess| {
                 sess.windows.iter().filter(|win| self.window_visible(&sess.name, win.index, win.active)).flat_map(move |win| {
-                    self.window_agents(win).iter().map(move |p| AgentRow {
+                    self.window_agents(win).iter().filter(|p| !self.focus_mode() || !self.is_pane_dormant(&p.pane_id)).map(move |p| AgentRow {
                         session: sess.name.clone(),
                         window_index: win.index,
                         window_name: if p.title.is_empty() { win.name.clone() } else { p.title.clone() },
@@ -27,7 +27,7 @@ impl PickerState {
                         background: p.background,
                         since: p.since,
                         note: p.note.clone(),
-                        dormant: self.is_dormant(&sess.name) || self.is_window_dormant(&sess.name, win.index),
+                        dormant: self.is_agent_dormant(&sess.name, win, p),
                         here: win.active && self.current_session.as_deref() == Some(sess.name.as_str()),
                     })
                 })
@@ -39,6 +39,18 @@ impl PickerState {
         let sign = if self.agents_oldest_first { 1 } else { -1 };
         rows.sort_by_key(|r| (if self.agents_layout == AgentLayout::Flat { None } else { Some(r.state) }, r.since == 0, sign * r.since));
         rows
+    }
+
+    /// Parks the selected agent, or brings it back if already parked, keeping it selected.
+    #[allow(dead_code)] // wired to a key in the agent view next
+    pub fn toggle_agent_dormant(&mut self) {
+        let Some(id) = self.agent_rows().into_iter().nth(self.agent_cursor).map(|r| r.pane_id) else { return };
+        self.keep_agent_selected(|st| {
+            if !st.dormant_panes.remove(&id) {
+                st.dormant_panes.insert(id.clone());
+            }
+        });
+        self.dirty = true;
     }
 
     /// Flips between newest-first and oldest-first, keeping the selected agent selected.
@@ -204,6 +216,38 @@ mod tests {
         st.dormant.insert("a".into());
         st.toggle_focus_mode();
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%3");
+    }
+
+    #[test]
+    fn pane_dormant_marks_only_that_agent() {
+        let mut st = mixed();
+        st.dormant_panes.insert("%2".into());
+        let rows = st.agent_rows();
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|r| r.dormant == (r.pane_id == "%2")));
+    }
+
+    #[test]
+    fn focus_mode_hides_pane_dormant_agent() {
+        let mut st = mixed();
+        st.dormant_panes.insert("%2".into());
+        st.toggle_focus_mode();
+        let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
+        assert_eq!(ids.len(), 3);
+        assert!(!ids.contains(&"%2".to_string()));
+    }
+
+    #[test]
+    fn toggle_agent_dormant_keeps_selection() {
+        let mut st = mixed();
+        st.agent_cursor = 1;
+        let id = st.agent_rows()[1].pane_id.clone();
+        st.toggle_agent_dormant();
+        assert!(st.is_pane_dormant(&id));
+        assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, id);
+        st.toggle_agent_dormant();
+        assert!(!st.is_pane_dormant(&id));
+        assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, id);
     }
 
     #[test]

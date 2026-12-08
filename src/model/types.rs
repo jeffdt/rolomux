@@ -284,7 +284,7 @@ pub struct AgentRow {
     pub background: u32,
     pub since: i64,
     pub note: String,
-    /// The session or window is dormant, so the row renders dimmed.
+    /// The session, window, or the agent pane itself is dormant, so the row renders dimmed.
     pub dormant: bool,
     /// The window the popup was opened from, marked like the tree's attached dot.
     pub here: bool,

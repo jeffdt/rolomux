@@ -57,6 +57,7 @@ pub struct PickerState {
     pub passed_through: HashSet<String>,
     dormant: HashSet<String>,
     dormant_windows: HashSet<(String, u32)>,
+    dormant_panes: HashSet<String>,
     focus_mode: bool,
     /// Session-only suspension of focus mode; never persisted.
     peeking: bool,
@@ -188,6 +189,7 @@ impl PickerState {
                 .iter()
                 .map(|w| (w.session.clone(), w.index))
                 .collect(),
+            dormant_panes: config.dormant_panes.iter().map(|p| p.id.clone()).collect(),
             focus_mode: match config.start_focus_mode {
                 StartFocusMode::Remember => config.focus_mode,
                 StartFocusMode::Always => true,
@@ -476,6 +478,20 @@ impl PickerState {
                 crate::store::DormantWindow { session: session.clone(), index: *index, id }
             })
             .collect();
+        let mut panes: Vec<&String> = self.dormant_panes.iter().collect();
+        panes.sort();
+        config.dormant_panes = panes
+            .into_iter()
+            .filter_map(|id| {
+                let live = self.all.iter().find_map(|s| {
+                    s.windows.iter().find_map(|w| {
+                        let a = self.window_agents(w).iter().find(|a| &a.pane_id == id)?;
+                        Some(crate::store::DormantPane { session: s.name.clone(), window: w.index, pane: a.pane_index, id: id.clone() })
+                    })
+                });
+                live.or_else(|| config.dormant_panes.iter().find(|p| &p.id == id).cloned())
+            })
+            .collect();
         config.focus_mode = self.focus_mode;
         config.agents_oldest_first = self.agents_oldest_first;
         config.agents_layout = self.agents_layout;
@@ -608,11 +624,29 @@ impl PickerState {
         self.agents.get(&win.id).map_or(&[], Vec::as_slice)
     }
 
-    /// States of every agent in `sess`, most urgent first, so a row clipped
-    /// at the card edge loses its least urgent badges.
-    pub fn session_agent_states(&self, sess: &Session) -> Vec<AgentState> {
-        let mut states: Vec<AgentState> = sess.windows.iter().flat_map(|w| self.window_agents(w)).map(|a| a.state).collect();
-        states.sort();
+    /// Whether the agent pane `pane_id` is marked dormant, independent of its
+    /// window's and session's own flags.
+    pub fn is_pane_dormant(&self, pane_id: &str) -> bool {
+        self.dormant_panes.contains(pane_id)
+    }
+
+    /// Whether `agent` in window `win` of session `session` is dormant through
+    /// its own flag, its window's, or its session's.
+    pub fn is_agent_dormant(&self, session: &str, win: &Window, agent: &AgentPane) -> bool {
+        self.is_dormant(session) || self.is_window_dormant(session, win.index) || self.is_pane_dormant(&agent.pane_id)
+    }
+
+    /// `(state, dormant)` of every agent in `sess`: live agents first, then
+    /// dormant ones, each part most urgent first, so a row clipped at the card
+    /// edge loses its dormant and least urgent badges.
+    pub fn session_agent_states(&self, sess: &Session) -> Vec<(AgentState, bool)> {
+        let mut states: Vec<(AgentState, bool)> = sess
+            .windows
+            .iter()
+            .flat_map(|w| self.window_agents(w).iter().map(move |a| (a, w)))
+            .map(|(a, w)| (a.state, self.is_agent_dormant(&sess.name, w, a)))
+            .collect();
+        states.sort_by_key(|&(state, dormant)| (dormant, state));
         states
     }
 
@@ -1076,8 +1110,59 @@ mod tests {
         ]);
         assert_eq!(
             state.session_agent_states(&state.all[0]),
-            vec![AgentState::Waiting, AgentState::Done, AgentState::Working]
+            vec![(AgentState::Waiting, false), (AgentState::Done, false), (AgentState::Working, false)]
         );
+    }
+
+    #[test]
+    fn dormant_panes_round_trip_through_config() {
+        let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Done), ("%2", AgentState::Waiting)])]);
+        let cfg = Config {
+            groups: vec![],
+            dormant_panes: vec![crate::store::DormantPane { session: "a".into(), window: 0, pane: 0, id: "%2".into() }],
+            ..Default::default()
+        };
+        let agents = std::mem::take(&mut state.agents);
+        let state = {
+            let mut st = PickerState::build(state.all.clone(), &cfg);
+            st.set_agents(agents);
+            st
+        };
+        assert!(state.is_pane_dormant("%2"));
+        assert!(!state.is_pane_dormant("%1"));
+        let mut out = Config::default();
+        state.apply_to_config(&mut out);
+        assert_eq!(out.dormant_panes, cfg.dormant_panes);
+    }
+
+    #[test]
+    fn dormant_pane_not_among_current_agents_keeps_its_config_entry() {
+        let state = agent_state(vec![("@1", vec![])]);
+        let mut state = state;
+        state.dormant_panes.insert("%9".into());
+        let kept = crate::store::DormantPane { session: "a".into(), window: 4, pane: 2, id: "%9".into() };
+        let mut out = Config { dormant_panes: vec![kept.clone()], ..Default::default() };
+        state.apply_to_config(&mut out);
+        assert_eq!(out.dormant_panes, vec![kept]);
+    }
+
+    #[test]
+    fn session_badges_put_dormant_last() {
+        let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Waiting), ("%2", AgentState::Done)])]);
+        state.dormant_panes.insert("%1".into());
+        assert_eq!(
+            state.session_agent_states(&state.all[0]),
+            vec![(AgentState::Done, false), (AgentState::Waiting, true)]
+        );
+    }
+
+    #[test]
+    fn window_and_session_dormancy_count_as_dormant_in_badges() {
+        let mut state = agent_state(vec![("@1", vec![("%1", AgentState::Done)]), ("@2", vec![("%2", AgentState::Done)])]);
+        state.dormant_windows.insert(("a".into(), 1));
+        assert_eq!(state.session_agent_states(&state.all[0]), vec![(AgentState::Done, false), (AgentState::Done, true)]);
+        state.dormant.insert("a".into());
+        assert_eq!(state.session_agent_states(&state.all[0]), vec![(AgentState::Done, true), (AgentState::Done, true)]);
     }
 
     #[test]
