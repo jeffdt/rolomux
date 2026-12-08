@@ -44,7 +44,7 @@ mod agents;
 
 pub mod note;
 
-use crate::store::Config;
+use crate::store::{AgentLayout, Config};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -65,7 +65,7 @@ pub struct PickerState {
     /// Agent view lists the longest-waiting agent first instead of the newest.
     pub agents_oldest_first: bool,
     /// Agent view shows one list instead of a section per state.
-    pub agents_flat: bool,
+    pub agents_layout: AgentLayout,
     /// Agent view leaves out agents that are working.
     pub agents_hide_working: bool,
     pub start_focus_mode: StartFocusMode,
@@ -196,7 +196,7 @@ impl PickerState {
             peeking: false,
             current_session: None,
             agents_oldest_first: config.agents_oldest_first,
-            agents_flat: config.agents_flat,
+            agents_layout: config.agents_layout,
             agents_hide_working: config.agents_hide_working,
             cursor: 0,
             dirty: false,
@@ -478,7 +478,7 @@ impl PickerState {
             .collect();
         config.focus_mode = self.focus_mode;
         config.agents_oldest_first = self.agents_oldest_first;
-        config.agents_flat = self.agents_flat;
+        config.agents_layout = self.agents_layout;
         config.agents_hide_working = self.agents_hide_working;
         config.start_focus_mode = self.start_focus_mode;
         config.default_mode = self.default_mode;
@@ -1448,13 +1448,13 @@ mod tests {
         st.caret_style = CaretStyle::Underline;
         st.caret_blink = true;
         st.agents_oldest_first = true;
-        st.agents_flat = true;
+        st.agents_layout = AgentLayout::Flat;
 
         st.apply_to_config(&mut cfg);
         cfg.save_to(&path).unwrap();
         let reloaded = Config::load_from(&path);
 
-        assert!(reloaded.agents_oldest_first && reloaded.agents_flat);
+        assert!(reloaded.agents_oldest_first && reloaded.agents_layout == AgentLayout::Flat);
         assert_eq!(reloaded.border_color, "yellow");
         assert_eq!(reloaded.default_mode, DefaultMode::Search);
         assert!(!reloaded.number_dormant_sessions);

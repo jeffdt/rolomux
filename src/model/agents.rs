@@ -4,6 +4,7 @@
 //! the tree cursor so leaving the view returns to the exact tree row.
 
 use super::{move_index_with_edge_wrap, Action, AgentRow, AgentState, Mode, PickerState};
+use crate::store::AgentLayout;
 
 impl PickerState {
     /// Agent panes the tree would show (focus mode hides dormant sessions and
@@ -36,7 +37,7 @@ impl PickerState {
             rows.retain(|r| r.state != AgentState::Working);
         }
         let sign = if self.agents_oldest_first { 1 } else { -1 };
-        rows.sort_by_key(|r| (if self.agents_flat { None } else { Some(r.state) }, r.since == 0, sign * r.since));
+        rows.sort_by_key(|r| (if self.agents_layout == AgentLayout::Flat { None } else { Some(r.state) }, r.since == 0, sign * r.since));
         rows
     }
 
@@ -46,9 +47,13 @@ impl PickerState {
         self.dirty = true;
     }
 
-    /// Flips between per-state sections and one flat list, keeping the selected agent selected.
+    /// Cycles through the layouts, keeping the selected agent selected.
     pub fn toggle_agent_layout(&mut self) {
-        self.keep_agent_selected(|st| st.agents_flat = !st.agents_flat);
+        self.keep_agent_selected(|st| st.agents_layout = match st.agents_layout {
+            AgentLayout::States => AgentLayout::Attention,
+            AgentLayout::Attention => AgentLayout::Flat,
+            AgentLayout::Flat => AgentLayout::States,
+        });
         self.dirty = true;
     }
 
@@ -225,7 +230,7 @@ mod tests {
         let mut st = two_sessions(vec![at("%1", AgentState::Working, 300), at("%2", AgentState::Waiting, 100)], vec![at("%3", AgentState::Done, 200)]);
         let ids = |st: &PickerState| st.agent_rows().into_iter().map(|r| r.pane_id).collect::<Vec<_>>();
         assert_eq!(ids(&st), ["%2", "%3", "%1"]);
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         assert_eq!(ids(&st), ["%1", "%3", "%2"]);
     }
 
@@ -243,15 +248,22 @@ mod tests {
     }
 
     #[test]
+    fn toggling_the_layout_cycles_states_attention_flat() {
+        let mut st = mixed();
+        let seen: Vec<_> = (0..3).map(|_| { st.toggle_agent_layout(); st.agents_layout }).collect();
+        assert_eq!(seen, [AgentLayout::Attention, AgentLayout::Flat, AgentLayout::States]);
+    }
+
+    #[test]
     fn sort_layout_and_hide_working_persist_through_config() {
         let mut st = mixed();
         st.toggle_agent_sort();
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         st.toggle_agent_hide_working();
         let mut cfg = Config::default();
         st.apply_to_config(&mut cfg);
         let reloaded = PickerState::build(vec![s("a", 1, 1)], &cfg);
-        assert!(reloaded.agents_oldest_first && reloaded.agents_flat && reloaded.agents_hide_working);
+        assert!(reloaded.agents_oldest_first && reloaded.agents_layout == AgentLayout::Flat && reloaded.agents_hide_working);
     }
 
     #[test]

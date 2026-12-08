@@ -4,6 +4,7 @@
 use super::*;
 use crate::model::note::{condense, wrap_note};
 use crate::model::AgentRow;
+use crate::store::AgentLayout;
 
 const MAX_WINDOW_WIDTH: usize = 24;
 const MAX_SESSION_WIDTH: usize = 24;
@@ -150,7 +151,7 @@ fn detail_lines(row: Option<&AgentRow>, width: usize) -> Vec<Line<'static>> {
 fn agents_footer_hint(state: &PickerState) -> String {
     let focus = if state.focus_mode() { "show" } else { "focus" };
     let sort = if state.agents_oldest_first { "newest" } else { "oldest" };
-    let layout = if state.agents_flat { "group" } else { "flat" };
+    let layout = if state.agents_layout == AgentLayout::Flat { "group" } else { "flat" };
     let working = if state.agents_hide_working { "show" } else { "hide" };
     format!("1-9 jump · f {focus} · s {sort} · g {layout} · w {working} · r reload · a tree · q quit")
 }
@@ -187,10 +188,10 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             .max()
             .unwrap_or(0);
         let age_width = rows.iter().map(|r| state_age(r).chars().count()).max().unwrap_or(0);
-        let lead = LeadColumns { glyph: state.agents_flat, here: rows.iter().any(|r| r.here) };
+        let lead = LeadColumns { glyph: state.agents_layout == AgentLayout::Flat, here: rows.iter().any(|r| r.here) };
         let mut current: Option<AgentState> = None;
         for (i, row) in rows.iter().enumerate() {
-            if !state.agents_flat && current != Some(row.state) {
+            if state.agents_layout != AgentLayout::Flat && current != Some(row.state) {
                 if current.is_some() {
                     items.push(ListItem::new(Line::from("")));
                 }
@@ -341,7 +342,7 @@ mod tests {
     fn state_glyph_shows_only_in_the_flat_list() {
         let mut st = mixed();
         assert!(!text_of(&render(&st, None)).join("\n").contains(AGENT_GLYPH));
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         let buf = render(&st, None);
         let y = row_with(&buf, "gamma");
         assert!(text_of(&buf)[y as usize].contains(&format!("{AGENT_GLYPH} gamma")));
@@ -368,7 +369,7 @@ mod tests {
         let beta_x = beta_line[..beta_line.find("beta").unwrap()].chars().count() as u16;
         assert_eq!(buf[(beta_x, beta_y)].fg, Color::Reset, "other sessions are white like their windows");
         assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1   beta"), "other rows reserve the dot slot");
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         let buf = render(&st, None);
         assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("{AGENT_GLYPH} ● gamma")));
     }
@@ -520,7 +521,7 @@ mod tests {
     fn footer_names_the_other_sort_layout_and_working_visibility() {
         let mut st = mixed();
         st.toggle_agent_sort();
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         st.toggle_agent_hide_working();
         let text = text_of(&render(&st, None)).join("\n");
         assert!(text.contains("s newest · g group · w show"));
@@ -537,7 +538,7 @@ mod tests {
     #[test]
     fn flat_layout_drops_section_headers() {
         let mut st = mixed();
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         let text = text_of(&render(&st, None)).join("\n");
         assert!(!text.contains("BLOCKED") && !text.contains("WORKING") && text.contains("1 "));
     }

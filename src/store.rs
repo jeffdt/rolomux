@@ -27,7 +27,11 @@ use std::path::{Path, PathBuf};
 // design supersedes it -- group creation no longer has a configurable
 // insertion point). No data transform: the key is simply no longer read or
 // written, and dropped on next save like any other stale key.
-pub const CONFIG_VERSION: u32 = 5;
+//
+// v5 -> v6: the `agents_flat` bool becomes the three-way `agents_layout`
+// (`true` maps to `flat`, anything else to the default `states`).
+// `agents_flat` becomes migration-input-only.
+pub const CONFIG_VERSION: u32 = 6;
 
 /// A single window-level dormant entry: `session`/`index` locate it the
 /// same way `SwitchWindow`/`focus_window` address any window, and `id`
@@ -45,16 +49,45 @@ pub struct DormantWindow {
     pub id: String,
 }
 
+/// A single pane-level dormant entry: `session`/`window`/`pane` locate it by
+/// index, and `id` (tmux `#{pane_id}`) lets `reconcile` recover it after
+/// indexes shift. `#[serde(default)]` on `id` so a hand-edited entry missing
+/// it loads cleanly.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DormantPane {
+    pub session: String,
+    pub window: u32,
+    pub pane: u32,
+    #[serde(default)]
+    pub id: String,
+}
+
+/// How the agent view arranges its rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentLayout {
+    /// One section per agent state.
+    #[default]
+    States,
+    /// Sections ordered by how urgently the agent needs attention.
+    Attention,
+    /// One list with no sections.
+    Flat,
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub groups: Vec<Group>,
     pub dormant: Vec<String>,
     pub dormant_windows: Vec<DormantWindow>,
+    pub dormant_panes: Vec<DormantPane>,
+    /// tmux server start time the pane ids in `dormant_panes` belong to.
+    pub server_start: i64,
     pub focus_mode: bool,
     /// Agent view lists the longest-waiting agent first instead of the newest.
     pub agents_oldest_first: bool,
-    /// Agent view shows one list instead of a section per state.
-    pub agents_flat: bool,
+    /// How the agent view arranges its rows.
+    pub agents_layout: AgentLayout,
     /// Agent view leaves out agents that are working.
     pub agents_hide_working: bool,
     pub default_mode: DefaultMode,
@@ -109,9 +142,11 @@ impl Default for Config {
             groups: Vec::new(),
             dormant: Vec::new(),
             dormant_windows: Vec::new(),
+            dormant_panes: Vec::new(),
+            server_start: 0,
             focus_mode: false,
             agents_oldest_first: false,
-            agents_flat: false,
+            agents_layout: AgentLayout::default(),
             agents_hide_working: false,
             default_mode: DefaultMode::default(),
             number_dormant_sessions: true,
@@ -240,6 +275,10 @@ struct RawConfig {
     dormant: Vec<String>,
     #[serde(default)]
     dormant_windows: Vec<DormantWindow>,
+    #[serde(default)]
+    dormant_panes: Vec<DormantPane>,
+    #[serde(default)]
+    server_start: i64,
     // migration input only, superseded by `focus_mode` at version 4
     #[serde(default)]
     hide_dormant: bool,
@@ -247,8 +286,11 @@ struct RawConfig {
     focus_mode: bool,
     #[serde(default)]
     agents_oldest_first: bool,
+    // migration input only, superseded by `agents_layout` at version 6
     #[serde(default)]
     agents_flat: bool,
+    #[serde(default)]
+    agents_layout: Option<AgentLayout>,
     #[serde(default)]
     agents_hide_working: bool,
     #[serde(default)]
@@ -275,12 +317,13 @@ struct OutConfig {
     groups: Vec<OutGroup>,
     dormant: Vec<String>,
     dormant_windows: Vec<DormantWindow>,
+    dormant_panes: Vec<DormantPane>,
+    server_start: i64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     focus_mode: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     agents_oldest_first: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    agents_flat: bool,
+    agents_layout: AgentLayout,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     agents_hide_working: bool,
     settings: OutSettings,
@@ -379,13 +422,20 @@ impl Config {
             .unwrap_or_default();
         let caret_blink = raw.settings.caret_blink.unwrap_or(false);
         let focus_mode = if raw.config_version < 4 { raw.hide_dormant } else { raw.focus_mode };
+        let agents_layout = if raw.config_version < 6 {
+            if raw.agents_flat { AgentLayout::Flat } else { AgentLayout::States }
+        } else {
+            raw.agents_layout.unwrap_or_default()
+        };
         Config {
             groups,
             dormant: raw.dormant,
             dormant_windows: raw.dormant_windows,
+            dormant_panes: raw.dormant_panes,
+            server_start: raw.server_start,
             focus_mode,
             agents_oldest_first: raw.agents_oldest_first,
-            agents_flat: raw.agents_flat,
+            agents_layout,
             agents_hide_working: raw.agents_hide_working,
             default_mode,
             number_dormant_sessions: raw.settings.number_dormant_sessions.unwrap_or(true),
@@ -421,6 +471,10 @@ impl Config {
         dormant.sort();
         let mut dormant_windows = self.dormant_windows.clone();
         dormant_windows.sort_by(|a, b| a.session.cmp(&b.session).then(a.index.cmp(&b.index)));
+        let mut dormant_panes = self.dormant_panes.clone();
+        dormant_panes.sort_by(|a, b| {
+            (&a.session, a.window, a.pane).cmp(&(&b.session, b.window, b.pane))
+        });
         let mut expanded = self.expanded.clone();
         expanded.sort();
         let session_ids: BTreeMap<String, String> = self.session_ids.clone().into_iter().collect();
@@ -439,9 +493,11 @@ impl Config {
                 .collect(),
             dormant,
             dormant_windows,
+            dormant_panes,
+            server_start: self.server_start,
             focus_mode: self.focus_mode,
             agents_oldest_first: self.agents_oldest_first,
-            agents_flat: self.agents_flat,
+            agents_layout: self.agents_layout,
             agents_hide_working: self.agents_hide_working,
             settings: OutSettings {
                 default_mode: self.default_mode.as_config_str().to_string(),
@@ -1574,6 +1630,64 @@ inbox = true
         cfg.save_to(&path).unwrap();
         let reloaded = Config::load_from(&path);
         assert_eq!(reloaded.border_color_policy, ColorPolicy::Rotate);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn load_toml(tag: &str, body: &str) -> Config {
+        let dir = std::env::temp_dir().join(format!("rolomux-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, body).unwrap();
+        let cfg = Config::load_from(&path);
+        std::fs::remove_dir_all(&dir).ok();
+        cfg
+    }
+
+    #[test]
+    fn v5_agents_flat_true_migrates_to_flat_layout() {
+        let cfg = load_toml("flat-true", "config_version = 5\nagents_flat = true\n");
+        assert_eq!(cfg.agents_layout, AgentLayout::Flat);
+    }
+
+    #[test]
+    fn v5_agents_flat_absent_migrates_to_states_layout() {
+        let cfg = load_toml("flat-absent", "config_version = 5\n");
+        assert_eq!(cfg.agents_layout, AgentLayout::States);
+    }
+
+    #[test]
+    fn newer_config_version_reads_agents_layout_as_is() {
+        let cfg = load_toml(
+            "layout-newer",
+            "config_version = 99\nagents_layout = \"attention\"\nagents_flat = true\n",
+        );
+        assert_eq!(cfg.agents_layout, AgentLayout::Attention);
+    }
+
+    #[test]
+    fn dormant_panes_and_server_start_round_trip() {
+        let dir = std::env::temp_dir().join(format!("rolomux-dormant-panes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let cfg = Config {
+            dormant_panes: vec![
+                DormantPane { session: "work".into(), window: 1, pane: 0, id: "%5".into() },
+                DormantPane { session: "work".into(), window: 0, pane: 2, id: "%3".into() },
+                DormantPane { session: "work".into(), window: 0, pane: 1, id: "%2".into() },
+                DormantPane { session: "alpha".into(), window: 4, pane: 0, id: "%9".into() },
+            ],
+            server_start: 1_700_000_000,
+            agents_layout: AgentLayout::Attention,
+            ..Default::default()
+        };
+        cfg.save_to(&path).unwrap();
+        let reloaded = Config::load_from(&path);
+        let keys: Vec<_> =
+            reloaded.dormant_panes.iter().map(|p| (p.session.as_str(), p.window, p.pane)).collect();
+        assert_eq!(keys, vec![("alpha", 4, 0), ("work", 0, 1), ("work", 0, 2), ("work", 1, 0)]);
+        assert_eq!(reloaded.dormant_panes[1].id, "%2");
+        assert_eq!(reloaded.server_start, 1_700_000_000);
+        assert_eq!(reloaded.agents_layout, AgentLayout::Attention);
         std::fs::remove_dir_all(&dir).ok();
     }
 
