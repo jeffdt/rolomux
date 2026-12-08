@@ -100,7 +100,12 @@ fn main() -> io::Result<()> {
 
     let path = store::config_path();
     let mut config = store::Config::load_from(&path);
-    if config.reconcile(&gathered.session_ids(), &gathered.window_ids()) {
+    if config.reconcile(
+        &gathered.session_ids(),
+        &gathered.window_ids(),
+        &gathered.pane_ids(),
+        gathered.server_start,
+    ) {
         let _ = config.save_to(&path);
     }
 
@@ -193,7 +198,12 @@ fn commit_rename(
     }
 
     let gathered = tmux.gather();
-    if config.reconcile(&gathered.session_ids(), &gathered.window_ids()) {
+    if config.reconcile(
+        &gathered.session_ids(),
+        &gathered.window_ids(),
+        &gathered.pane_ids(),
+        gathered.server_start,
+    ) {
         let _ = config.save_to(path);
     }
 
@@ -309,7 +319,12 @@ fn commit_window_move(
     }
 
     let gathered = tmux.gather();
-    if config.reconcile(&gathered.session_ids(), &gathered.window_ids()) {
+    if config.reconcile(
+        &gathered.session_ids(),
+        &gathered.window_ids(),
+        &gathered.pane_ids(),
+        gathered.server_start,
+    ) {
         let _ = config.save_to(path);
     }
 
@@ -401,7 +416,12 @@ fn commit_kill(
     }
 
     let gathered = tmux.gather();
-    if config.reconcile(&gathered.session_ids(), &gathered.window_ids()) {
+    if config.reconcile(
+        &gathered.session_ids(),
+        &gathered.window_ids(),
+        &gathered.pane_ids(),
+        gathered.server_start,
+    ) {
         let _ = config.save_to(path);
     }
 
@@ -747,6 +767,7 @@ fn event_loop(
                     AgentsInput::ToggleSort => state.toggle_agent_sort(),
                     AgentsInput::ToggleLayout => state.toggle_agent_layout(),
                     AgentsInput::ToggleHideWorking => state.toggle_agent_hide_working(),
+                    AgentsInput::ToggleDormant => state.toggle_agent_dormant(),
                     AgentsInput::Refresh => state.refresh_agents(tmux.gather().agents),
                     AgentsInput::Search => state.enter_search(),
                     AgentsInput::Quit => return Ok(None),
@@ -840,6 +861,7 @@ mod tests {
 
         let mut config = Config {
             groups: vec![Group { name: "WORK".into(), members: vec!["old-name".into()], ..Default::default() }],
+            server_start: 100,
             session_ids: HashMap::from([("old-name".to_string(), "$3".to_string())]),
             ..Default::default()
         };
@@ -854,6 +876,7 @@ mod tests {
         let tmux = FakeTmux::with_gather(Gathered {
             sessions: vec![sess_id("new-name", "$3")],
             current: None,
+            server_start: 100,
             ..Default::default()
         });
 

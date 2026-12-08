@@ -440,7 +440,7 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     state.window_swap_marker(&sess.name, sess.windows[*wi].index),
                     wide_numbering,
                     caret,
-                    &window_agent_states(state, &sess.windows[*wi]),
+                    &window_agent_states(state, sess, &sess.windows[*wi]),
                     meta.width,
                 ), raised));
             }
@@ -599,7 +599,7 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     let window_dormant = state.is_window_dormant(&sess.name, sess.windows[*wi].index);
                     let dormant = state.is_dormant(&sess.name) || window_dormant;
                     let dot_color = session_group_color(sess);
-                    items.push(window_item(&sess.windows[*wi], !next_is_window, selected, None, dormant, window_dormant, None, dot_color, None, false, caret, &window_agent_states(state, &sess.windows[*wi]), meta.width));
+                    items.push(window_item(&sess.windows[*wi], !next_is_window, selected, None, dormant, window_dormant, None, dot_color, None, false, caret, &window_agent_states(state, sess, &sess.windows[*wi]), meta.width));
                 }
             }
         }
@@ -912,17 +912,20 @@ fn header_item(state: &PickerState, gi: usize, width: u16, color: Color) -> List
     ListItem::new(Line::from(spans))
 }
 
-/// Badges for a window row: its agents' states in pane order, or none when
-/// the agent badges setting is off.
-fn window_agent_states(state: &PickerState, win: &Window) -> Vec<AgentState> {
+/// Badges for a window row: its agents' states in pane order, dormant ones
+/// last, or none when the agent badges setting is off.
+fn window_agent_states(state: &PickerState, sess: &Session, win: &Window) -> Vec<(AgentState, bool)> {
     if !state.agent_badges {
         return Vec::new();
     }
-    state.window_agents(win).iter().map(|a| a.state).collect()
+    let mut badges: Vec<(AgentState, bool)> =
+        state.window_agents(win).iter().map(|a| (a.state, state.is_agent_dormant(&sess.name, win, a))).collect();
+    badges.sort_by_key(|b| b.1);
+    badges
 }
 
 /// Badges for a session row, or none when the agent badges setting is off.
-fn session_badges(state: &PickerState, sess: &Session) -> Vec<AgentState> {
+fn session_badges(state: &PickerState, sess: &Session) -> Vec<(AgentState, bool)> {
     if state.agent_badges { state.session_agent_states(sess) } else { Vec::new() }
 }
 
@@ -1119,20 +1122,20 @@ fn agent_color(state: AgentState) -> Color {
 
 /// One glyph per agent state, colored by state and separated by single spaces.
 /// Foreground only, so a selected row's highlight background still shows.
-fn agent_badge_spans(agents: &[AgentState]) -> Vec<Span<'static>> {
+fn agent_badge_spans(agents: &[(AgentState, bool)]) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
-    for (i, state) in agents.iter().enumerate() {
+    for (i, (state, dormant)) in agents.iter().enumerate() {
         if i > 0 {
             spans.push(Span::raw(" "));
         }
-        spans.push(Span::styled(AGENT_GLYPH, Style::default().fg(agent_color(*state))));
+        spans.push(Span::styled(AGENT_GLYPH, Style::default().fg(if *dormant { Color::DarkGray } else { agent_color(*state) })));
     }
     spans
 }
 
 /// Appends `agents`' badges right-aligned to `row_width` (one cell of margin),
 /// so every row's badges end in the same column whatever precedes them.
-fn push_agent_badges(spans: &mut Vec<Span<'static>>, agents: &[AgentState], row_width: usize) {
+fn push_agent_badges(spans: &mut Vec<Span<'static>>, agents: &[(AgentState, bool)], row_width: usize) {
     if agents.is_empty() {
         return;
     }
@@ -1161,7 +1164,7 @@ fn session_item(
     swap_marker: Option<(SwapDirection, bool)>,
     wide_numbering: bool,
     caret: Option<&'static str>,
-    agents: &[AgentState],
+    agents: &[(AgentState, bool)],
 ) -> ListItem<'static> {
     let glyph = if expanded { "▾" } else { "▸" };
     let num = match number { Some(n) => jump_label(n), None => "  ".to_string() };
@@ -1270,7 +1273,7 @@ fn window_item(
     swap_marker: Option<(SwapDirection, bool)>,
     wide_numbering: bool,
     caret: Option<&'static str>,
-    agents: &[AgentState],
+    agents: &[(AgentState, bool)],
     row_width: usize,
 ) -> ListItem<'static> {
     // 4 leading spaces (not 2): the connector's tree glyph must land under the
@@ -5055,7 +5058,7 @@ mod tests {
                     let panes = sts
                         .into_iter()
                         .enumerate()
-                        .map(|(i, st)| AgentPane { pane_id: format!("%{i}"), state: st, reported_state: st, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new() })
+                        .map(|(i, st)| AgentPane { pane_id: format!("%{i}"), state: st, reported_state: st, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 })
                         .collect();
                     (id.to_string(), panes)
                 })
@@ -5133,6 +5136,15 @@ mod tests {
         assert!(!render_to_string(&state).contains('✻'));
         state.enter_search();
         assert!(!render_to_string(&state).contains('✻'));
+    }
+
+    #[test]
+    fn dormant_agent_badge_renders_dark_gray() {
+        let mut state = badge_state(vec![("@1", vec![AgentState::Waiting, AgentState::Done])]);
+        state.toggle_agent_dormant();
+        let buf = render_buffer(&state);
+        let y = row_of(&buf, "alpha");
+        assert_eq!(glyph_cells(&buf, y).iter().map(|c| c.1).collect::<Vec<_>>(), vec![Color::Yellow, Color::DarkGray]);
     }
 
     #[test]

@@ -4,11 +4,12 @@
 //! the tree cursor so leaving the view returns to the exact tree row.
 
 use super::{move_index_with_edge_wrap, Action, AgentRow, AgentState, Mode, PickerState};
+use crate::store::AgentLayout;
 
 impl PickerState {
     /// Agent panes the tree would show (focus mode hides dormant sessions and
-    /// windows here too), sorted by urgency unless the view is flat, then by
-    /// time in state (newest first unless `agents_oldest_first`); panes with no
+    /// windows here too), live agents before dormant ones, each sorted by the
+    /// layout's sections (none when flat), then by time in state (newest first unless `agents_oldest_first`); panes with no
     /// known start time keep tree order after those that have one.
     pub fn agent_rows(&self) -> Vec<AgentRow> {
         let mut rows: Vec<AgentRow> = self
@@ -16,7 +17,7 @@ impl PickerState {
             .into_iter()
             .flat_map(|sess| {
                 sess.windows.iter().filter(|win| self.window_visible(&sess.name, win.index, win.active)).flat_map(move |win| {
-                    self.window_agents(win).iter().map(move |p| AgentRow {
+                    self.window_agents(win).iter().filter(|p| !self.focus_mode() || !self.is_pane_dormant(&p.pane_id)).map(move |p| AgentRow {
                         session: sess.name.clone(),
                         window_index: win.index,
                         window_name: if p.title.is_empty() { win.name.clone() } else { p.title.clone() },
@@ -26,7 +27,7 @@ impl PickerState {
                         background: p.background,
                         since: p.since,
                         note: p.note.clone(),
-                        dormant: self.is_dormant(&sess.name) || self.is_window_dormant(&sess.name, win.index),
+                        dormant: self.is_agent_dormant(&sess.name, win, p),
                         here: win.active && self.current_session.as_deref() == Some(sess.name.as_str()),
                     })
                 })
@@ -36,8 +37,29 @@ impl PickerState {
             rows.retain(|r| r.state != AgentState::Working);
         }
         let sign = if self.agents_oldest_first { 1 } else { -1 };
-        rows.sort_by_key(|r| (if self.agents_flat { None } else { Some(r.state) }, r.since == 0, sign * r.since));
+        let layout = self.agents_layout;
+        let section = |r: &AgentRow| match layout {
+            AgentLayout::States => Some(r.state as u8),
+            AgentLayout::Attention => Some((r.state == AgentState::Working) as u8),
+            AgentLayout::Flat => None,
+        };
+        rows.sort_by_key(|r| (r.dormant, section(r), r.since == 0, sign * r.since));
         rows
+    }
+
+    /// Parks the selected agent, or brings it back if already parked, keeping it selected.
+    pub fn toggle_agent_dormant(&mut self) {
+        let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };
+        let id = row.pane_id;
+        if row.dormant && !self.is_pane_dormant(&id) {
+            return;
+        }
+        self.keep_agent_selected(|st| {
+            if st.dormant_panes.remove(&id).is_none() {
+                st.dormant_panes.insert(id.clone(), row.since);
+            }
+        });
+        self.dirty = true;
     }
 
     /// Flips between newest-first and oldest-first, keeping the selected agent selected.
@@ -46,9 +68,13 @@ impl PickerState {
         self.dirty = true;
     }
 
-    /// Flips between per-state sections and one flat list, keeping the selected agent selected.
+    /// Cycles through the layouts, keeping the selected agent selected.
     pub fn toggle_agent_layout(&mut self) {
-        self.keep_agent_selected(|st| st.agents_flat = !st.agents_flat);
+        self.keep_agent_selected(|st| st.agents_layout = match st.agents_layout {
+            AgentLayout::States => AgentLayout::Attention,
+            AgentLayout::Attention => AgentLayout::Flat,
+            AgentLayout::Flat => AgentLayout::States,
+        });
         self.dirty = true;
     }
 
@@ -118,7 +144,7 @@ mod tests {
     use crate::store::Config;
 
     fn pane(id: &str, state: AgentState) -> AgentPane {
-        AgentPane { pane_id: id.into(), state, reported_state: state, path: format!("/p/{id}"), background: 0, since: 0, note: String::new(), title: String::new() }
+        AgentPane { pane_id: id.into(), state, reported_state: state, path: format!("/p/{id}"), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 }
     }
 
     /// Sessions `a` (window @1) and `b` (window @2), in that order.
@@ -195,10 +221,110 @@ mod tests {
     fn focus_toggle_keeps_the_selected_agent_when_it_stays_visible() {
         let mut st = mixed();
         st.enter_agents();
-        st.agent_move(1);
         st.dormant.insert("a".into());
         st.toggle_focus_mode();
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%3");
+    }
+
+    #[test]
+    fn pane_dormant_marks_only_that_agent() {
+        let mut st = mixed();
+        st.dormant_panes.insert("%2".into(), 0);
+        let rows = st.agent_rows();
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|r| r.dormant == (r.pane_id == "%2")));
+    }
+
+    #[test]
+    fn focus_mode_hides_pane_dormant_agent() {
+        let mut st = mixed();
+        st.dormant_panes.insert("%2".into(), 0);
+        st.toggle_focus_mode();
+        let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
+        assert_eq!(ids.len(), 3);
+        assert!(!ids.contains(&"%2".to_string()));
+    }
+
+    #[test]
+    fn attention_layout_interleaves_blocked_and_done_by_time() {
+        let at = |id, state, since| AgentPane { since, ..pane(id, state) };
+        let mut st = two_sessions(vec![at("%1", AgentState::Done, 300), at("%2", AgentState::Waiting, 200), at("%3", AgentState::Working, 900)], vec![]);
+        st.agents_layout = AgentLayout::Attention;
+        let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
+        assert_eq!(ids, ["%1", "%2", "%3"]);
+    }
+
+    #[test]
+    fn dormant_rows_sort_last_in_every_layout() {
+        let at = |id, state, since| AgentPane { since, ..pane(id, state) };
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let mut st = two_sessions(vec![at("%1", AgentState::Waiting, 900), at("%2", AgentState::Working, 100)], vec![]);
+            st.agents_layout = layout;
+            st.dormant_panes.insert("%1".into(), 0);
+            let ids: Vec<String> = st.agent_rows().into_iter().map(|r| r.pane_id).collect();
+            assert_eq!(ids, ["%2", "%1"], "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn toggle_agent_dormant_keeps_selection() {
+        let mut st = mixed();
+        st.agent_cursor = 1;
+        let id = st.agent_rows()[1].pane_id.clone();
+        st.toggle_agent_dormant();
+        assert!(st.is_pane_dormant(&id));
+        assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, id);
+        st.toggle_agent_dormant();
+        assert!(!st.is_pane_dormant(&id));
+        assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, id);
+    }
+
+    fn at_since(since: i64) -> impl Fn(&str, AgentState) -> AgentPane {
+        move |id, state| AgentPane { since, ..pane(id, state) }
+    }
+
+    #[test]
+    fn park_ends_when_agent_state_changes() {
+        let mut st = two_sessions(vec![at_since(100)("%1", AgentState::Waiting)], vec![]);
+        st.agent_cursor = 0;
+        st.toggle_agent_dormant();
+        assert!(st.is_pane_dormant("%1"));
+        st.refresh_agents([("@1".to_string(), vec![at_since(200)("%1", AgentState::Done)])].into_iter().collect());
+        assert!(!st.is_pane_dormant("%1"));
+        let mut out = Config::default();
+        st.apply_to_config(&mut out);
+        assert!(out.dormant_panes.is_empty());
+    }
+
+    #[test]
+    fn park_survives_refresh_with_same_since() {
+        let mut st = two_sessions(vec![at_since(100)("%1", AgentState::Waiting)], vec![]);
+        st.toggle_agent_dormant();
+        st.refresh_agents([("@1".to_string(), vec![at_since(100)("%1", AgentState::Waiting)])].into_iter().collect());
+        assert!(st.is_pane_dormant("%1"));
+        let mut out = Config::default();
+        st.apply_to_config(&mut out);
+        assert_eq!(out.dormant_panes.len(), 1);
+        assert_eq!(out.dormant_panes[0].since, 100);
+    }
+
+    #[test]
+    fn park_kept_while_agent_not_reporting() {
+        let mut st = two_sessions(vec![at_since(100)("%1", AgentState::Waiting)], vec![]);
+        st.toggle_agent_dormant();
+        st.refresh_agents(Default::default());
+        assert!(st.is_pane_dormant("%1"));
+        st.refresh_agents([("@1".to_string(), vec![at_since(100)("%1", AgentState::Waiting)])].into_iter().collect());
+        assert!(st.is_pane_dormant("%1"));
+    }
+
+    #[test]
+    fn d_on_agent_dormant_via_session_does_nothing() {
+        let mut st = mixed();
+        st.dormant.insert("a".into());
+        st.agent_cursor = st.agent_rows().iter().position(|r| r.session == "a").unwrap();
+        st.toggle_agent_dormant();
+        assert!(st.dormant_panes.is_empty());
     }
 
     #[test]
@@ -225,7 +351,7 @@ mod tests {
         let mut st = two_sessions(vec![at("%1", AgentState::Working, 300), at("%2", AgentState::Waiting, 100)], vec![at("%3", AgentState::Done, 200)]);
         let ids = |st: &PickerState| st.agent_rows().into_iter().map(|r| r.pane_id).collect::<Vec<_>>();
         assert_eq!(ids(&st), ["%2", "%3", "%1"]);
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         assert_eq!(ids(&st), ["%1", "%3", "%2"]);
     }
 
@@ -236,6 +362,7 @@ mod tests {
         st.enter_agents();
         st.agent_move(2);
         st.toggle_agent_layout();
+        st.toggle_agent_layout();
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%1");
         st.toggle_agent_sort();
         assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%1");
@@ -243,15 +370,22 @@ mod tests {
     }
 
     #[test]
+    fn toggling_the_layout_cycles_states_attention_flat() {
+        let mut st = mixed();
+        let seen: Vec<_> = (0..3).map(|_| { st.toggle_agent_layout(); st.agents_layout }).collect();
+        assert_eq!(seen, [AgentLayout::Attention, AgentLayout::Flat, AgentLayout::States]);
+    }
+
+    #[test]
     fn sort_layout_and_hide_working_persist_through_config() {
         let mut st = mixed();
         st.toggle_agent_sort();
-        st.toggle_agent_layout();
+        st.agents_layout = AgentLayout::Flat;
         st.toggle_agent_hide_working();
         let mut cfg = Config::default();
         st.apply_to_config(&mut cfg);
         let reloaded = PickerState::build(vec![s("a", 1, 1)], &cfg);
-        assert!(reloaded.agents_oldest_first && reloaded.agents_flat && reloaded.agents_hide_working);
+        assert!(reloaded.agents_oldest_first && reloaded.agents_layout == AgentLayout::Flat && reloaded.agents_hide_working);
     }
 
     #[test]

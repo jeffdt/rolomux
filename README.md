@@ -82,7 +82,7 @@ bind C new-session \; command-prompt -I "" "rename-session '%%'" \; command-prom
 | `⇧J` / `⇧K` | Move the selected session or window up/down (also `⇧↓` / `⇧↑`): a session row reorders within its group or crosses into the neighboring group; a window row reorders within its session or crosses into the neighboring session. Both wrap around at the top/bottom of the list. |
 | `r` | Rename the selected session or window |
 | `x` | Kill the selected session or window (press again to confirm) |
-| `a` | Open the agent view: every CLI agent pane grouped by state; `1`-`9` or `↵` jumps to its pane, `s` flips newest/oldest first, `g` flips grouped/flat, `w` hides or shows working agents, `r` reloads agent state, `f`/`⇧F` and `/` work as in the tree, `a` returns |
+| `a` | Open the agent view: every CLI agent pane grouped by state; `1`-`9` or `↵` jumps to its pane, `s` flips newest/oldest first, `g` cycles states/attention/flat layouts, `d` parks the selected agent (hidden by focus mode), `w` hides or shows working agents, `r` reloads agent state, `f`/`⇧F` and `/` work as in the tree, `a` returns |
 | `g` | Raise the cursor to group altitude |
 | `n` | Create a new session and switch to it |
 | `b` | Break the selected window out into a new session (placed above its old one) and switch to it |
@@ -201,12 +201,12 @@ If the repeat window closes before your next tap, raise tmux's `repeat-time` (50
 ![rolomux agent view: every agent grouped by state with what each one asks or said, then a jump straight to the one waiting on you](docs/images/agents.gif)
 
 rolomux shows a `✻` for each CLI agent on its window and session rows: red when the agent is waiting on you, yellow when it's done and it's your move, and green while it's working.
-Selecting a window jumps to its most urgent agent pane. Turn the badges off with the **Agent badges** setting.
+Agents in dormant sessions, windows or parked panes show a gray badge instead. Turn the badges off with the **Agent badges** setting.
 
-Press `a` for the agent view, which lists every agent pane grouped by state, newest in its state first, or open it directly with a tmux bind such as `bind a display-popup -E -B -w 84 -h 60% "exec rolomux --agents"`. `s` sorts oldest first instead, `g` drops the grouping for one list in that order, and `w` hides agents that are working so only the ones waiting on you are listed; all three are remembered. The view refreshes every 2 seconds, so agents move between sections as their state changes; it holds off for a few seconds after each keypress so rows don't shift while you navigate, and `r` reloads right away. A `●` marks the window you opened it from.
-Focus mode works there the same as in the tree: `f` hides agents in dormant sessions and windows, which are otherwise listed dimmed, and `⇧F` peeks. If focus mode is hiding an agent that's waiting on you, the footer says so in red, for example `1 blocked`.
+Press `a` for the agent view, which lists every agent pane grouped by state, newest in its state first, or open it directly with a tmux bind such as `bind a display-popup -E -B -w 84 -h 60% "exec rolomux --agents"`. `s` sorts oldest first instead, `g` cycles to a needs-attention layout (blocked and done together) and then one flat list in that order, `d` parks (or unparks) the selected agent, which comes back on its own once it changes state, and `w` hides agents that are working so only the ones waiting on you are listed; `s`, `g` and `w` are remembered. The view refreshes every 2 seconds, so agents move between sections as their state changes; it holds off for a few seconds after each keypress so rows don't shift while you navigate, and `r` reloads right away. A `●` marks the window you opened it from.
+Focus mode works there the same as in the tree: `f` hides parked agents and agents in dormant sessions and windows, which otherwise drop to a DORMANT section at the bottom of the list (listed dimmed), and `⇧F` peeks. If focus mode is hiding an agent that's waiting on you, the footer says so in red, for example `1 blocked`.
 
-| Grouped by state (default) | Flat, `g` |
+| Grouped by state (default) | Flat, `g` twice |
 |---|---|
 | ![agent view grouped into BLOCKED, DONE and WORKING sections](docs/images/agents-grouped.png) | ![agent view as one list, newest first, with a state-colored glyph per row](docs/images/agents-flat.png) |
 

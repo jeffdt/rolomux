@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use std::io;
 use std::process::Command;
 
-pub const FMT: &str = "#{session_name}\x1f#{session_activity}\x1f#{session_created}\x1f#{session_attached}\x1f#{window_index}\x1f#{window_name}\x1f#{window_active}\x1f#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{@rolomux_agent_state}\x1f#{pane_current_path}\x1f#{@rolomux_agent_bg}\x1f#{@rolomux_agent_since}\x1f#{@rolomux_agent_title}\x1f#{@rolomux_agent_note}";
+pub const FMT: &str = "#{session_name}\x1f#{session_activity}\x1f#{session_created}\x1f#{session_attached}\x1f#{window_index}\x1f#{window_name}\x1f#{window_active}\x1f#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{@rolomux_agent_state}\x1f#{pane_current_path}\x1f#{@rolomux_agent_bg}\x1f#{@rolomux_agent_since}\x1f#{@rolomux_agent_title}\x1f#{pane_index}\x1f#{start_time}\x1f#{@rolomux_agent_note}";
 /// Fields per `FMT` line; the free-text note is last so it can absorb stray separators.
-const FIELDS: usize = 16;
+const FIELDS: usize = 18;
 
 /// Result of a single gather: the sessions plus the name of the session the
 /// popup was launched from (when it can be resolved from `$TMUX`).
@@ -15,6 +15,10 @@ pub struct Gathered {
     pub current: Option<String>,
     /// Agent panes that reported a state, keyed by tmux `#{window_id}`.
     pub agents: HashMap<String, Vec<AgentPane>>,
+    /// `(session_name, window_index, pane_index, #{pane_id})` for every live pane.
+    pub panes: Vec<(String, u32, u32, String)>,
+    /// tmux server start time (`#{start_time}`); 0 when unknown.
+    pub server_start: i64,
 }
 
 impl Gathered {
@@ -36,6 +40,12 @@ impl Gathered {
             .iter()
             .flat_map(|s| s.windows.iter().map(move |w| (s.name.clone(), w.index, w.id.clone())))
             .collect()
+    }
+
+    /// `(session_name, window_index, pane_index, #{pane_id})` for every live
+    /// pane, e.g. `("work", 2, 1, "%7")`.
+    pub fn pane_ids(&self) -> Vec<(String, u32, u32, String)> {
+        self.panes.clone()
     }
 }
 
@@ -118,6 +128,8 @@ impl Tmux for RealTmux {
                 let raw = raw.as_ref();
                 let sessions = parse_windows(raw);
                 let agents = parse_agents(raw);
+                let panes = parse_panes(raw);
+                let server_start = parse_server_start(raw);
                 let current = current_session(raw, std::env::var("TMUX").ok().as_deref());
                 crate::debug::log(|| {
                     format!(
@@ -139,7 +151,7 @@ impl Tmux for RealTmux {
                         format!("gather: parsed zero sessions from non-empty stdout, raw preview: {preview:?}")
                     });
                 }
-                Gathered { sessions, current, agents }
+                Gathered { sessions, current, agents, panes, server_start }
             }
             Ok(o) => {
                 crate::debug::log(|| {
@@ -491,6 +503,25 @@ pub fn parse_windows(raw: &str) -> Vec<Session> {
     sessions
 }
 
+/// Every pane as `(session, window_index, pane_index, pane_id)`, in output order.
+pub fn parse_panes(raw: &str) -> Vec<(String, u32, u32, String)> {
+    raw.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.splitn(FIELDS, '\u{1f}').collect();
+            (f.len() == FIELDS).then(|| (f[0].to_string(), f[4].parse().unwrap_or(0), f[15].parse().unwrap_or(0), f[9].to_string()))
+        })
+        .collect()
+}
+
+/// The tmux server start time from the first well-formed line; 0 when absent or unparsable.
+pub fn parse_server_start(raw: &str) -> i64 {
+    raw.lines()
+        .map(|line| line.splitn(FIELDS, '\u{1f}').collect::<Vec<_>>())
+        .find(|f| f.len() == FIELDS)
+        .and_then(|f| f[16].parse().ok())
+        .unwrap_or(0)
+}
+
 /// Collects panes whose `@rolomux_agent_state` parses, grouped by window id (field 8),
 /// in output order.
 pub fn parse_agents(raw: &str) -> HashMap<String, Vec<AgentPane>> {
@@ -511,7 +542,8 @@ pub fn parse_agents(raw: &str) -> HashMap<String, Vec<AgentPane>> {
                 background,
                 since: f[13].parse().unwrap_or(0),
                 title: f[14].to_string(),
-                note: f[15].to_string(),
+                pane_index: f[15].parse().unwrap_or(0),
+                note: f[17].to_string(),
             });
         }
     }
@@ -689,9 +721,9 @@ mod tests {
         // Fields separated by the unit separator \x1f; one line per window.
         // Trailing field is #{window_id}; #{session_id} is second-to-last.
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let sessions = parse_windows(raw);
         assert_eq!(
@@ -721,9 +753,9 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u
     #[test]
     fn parse_windows_populates_one_session_id_per_session() {
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let sessions = parse_windows(raw);
         assert_eq!(sessions.len(), 2, "two sessions, ids collapse per-session not per-window");
@@ -758,8 +790,8 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u
     }
 
     const SAMPLE: &str = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
 
     #[test]
@@ -768,8 +800,8 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u
         // (backslash-zero-three-seven), with records still newline-separated.
         // This is the exact shape from a real 3.5a field report.
         let escaped =
-            "0\\0371782948598\\0371782748885\\0371\\0371\\0372.1.198\\0371\\037$0\\037@1\\037%0\\037\\037/p\\037\\037\\037\\037\n\
-             0\\0371782948598\\0371782748885\\0371\\0372\\037zsh\\0370\\037$0\\037@2\\037%1\\037\\037/p\\037\\037\\037\\037\n";
+            "0\\0371782948598\\0371782748885\\0371\\0371\\0372.1.198\\0371\\037$0\\037@1\\037%0\\037\\037/p\\037\\037\\037\\037\\037\\037\n\
+             0\\0371782948598\\0371782748885\\0371\\0372\\037zsh\\0370\\037$0\\037@2\\037%1\\037\\037/p\\037\\037\\037\\037\\037\\037\n";
         let normalized = normalize_separators(escaped);
         assert!(normalized.contains('\u{1f}'), "escape converted to real separator");
         assert!(!normalized.contains("\\037"), "no literal escape remains");
@@ -786,7 +818,7 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u
     #[test]
     fn normalize_separators_passes_raw_byte_form_through_unallocated() {
         // tmux versions that emit the raw 0x1F byte are borrowed, not copied.
-        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}";
+        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}";
         assert!(matches!(normalize_separators(raw), std::borrow::Cow::Borrowed(_)));
         let sessions = parse_windows(&normalize_separators(raw));
         assert_eq!(sessions.len(), 1);
@@ -843,8 +875,8 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u
     #[test]
     fn pane_rows_of_one_window_yield_one_window() {
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let sessions = parse_windows(raw);
         assert_eq!(sessions.len(), 1);
@@ -853,7 +885,7 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u
 
     #[test]
     fn agent_state_containing_separator_keeps_window_and_is_not_an_agent() {
-        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}wait\u{1f}ing\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\n";
+        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}wait\u{1f}ing\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\n";
         let sessions = parse_windows(raw);
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].windows.len(), 1);
@@ -864,18 +896,18 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u
     #[test]
     fn parse_agents_keeps_only_panes_with_a_known_state() {
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}waiting\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}working\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%3\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%4\u{1f}bogus\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}waiting\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}working\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%3\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%4\u{1f}bogus\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let agents = parse_agents(raw);
         assert_eq!(
             agents["@1"],
             vec![
-                AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new() },
-                AgentPane { pane_id: "%2".into(), state: AgentState::Working, reported_state: AgentState::Working, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new() },
+                AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 },
+                AgentPane { pane_id: "%2".into(), state: AgentState::Working, reported_state: AgentState::Working, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 },
             ]
         );
         assert!(!agents.contains_key("@2"));
@@ -883,14 +915,37 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
     }
 
     fn agent_line(pane: &str, state: &str, bg: &str, note: &str) -> String {
-        format!("work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}{pane}\u{1f}{state}\u{1f}/p\u{1f}{bg}\u{1f}\u{1f}\u{1f}{note}\n")
+        format!("work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}{pane}\u{1f}{state}\u{1f}/p\u{1f}{bg}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}{note}\n")
     }
 
     #[test]
     fn parse_agents_reads_since_and_treats_bad_values_as_unknown() {
-        let line = |since: &str| agent_line("%1", "waiting", "", "n").replace("\u{1f}\u{1f}\u{1f}n", &format!("\u{1f}{since}\u{1f}\u{1f}n"));
+        let line = |since: &str| agent_line("%1", "waiting", "", "n").replace("\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}n", &format!("\u{1f}{since}\u{1f}\u{1f}\u{1f}\u{1f}n"));
         assert_eq!(parse_agents(&line("1700000000"))["@1"][0].since, 1_700_000_000);
         assert_eq!(parse_agents(&line("soon"))["@1"][0].since, 0);
+    }
+
+    #[test]
+    fn parse_agents_reads_pane_index() {
+        let raw = agent_line("%1", "waiting", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", "\u{1f}\u{1f}2\u{1f}\u{1f}\n");
+        assert_eq!(parse_agents(&raw)["@1"][0].pane_index, 2);
+    }
+
+    #[test]
+    fn gather_parse_lists_every_pane_with_index() {
+        let raw = format!(
+            "{}{}",
+            agent_line("%1", "waiting", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", "\u{1f}\u{1f}0\u{1f}\u{1f}\n"),
+            agent_line("%2", "", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", "\u{1f}\u{1f}1\u{1f}\u{1f}\n"),
+        );
+        assert_eq!(parse_panes(&raw), vec![("work".to_string(), 0, 0, "%1".to_string()), ("work".to_string(), 0, 1, "%2".to_string())]);
+    }
+
+    #[test]
+    fn gather_parse_reads_server_start() {
+        let with = |start: &str| agent_line("%1", "", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", &format!("\x1f\x1f0\x1f{start}\x1f\n"));
+        assert_eq!(parse_server_start(&with("1700000000")), 1_700_000_000);
+        assert_eq!(parse_server_start(&with("soon")), 0);
     }
 
     #[test]
@@ -901,7 +956,7 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
 
     #[test]
     fn parse_agents_reads_title_between_since_and_note() {
-        let raw = agent_line("%1", "waiting", "", "n").replace("\u{1f}\u{1f}n", "\u{1f}fix-login\u{1f}n");
+        let raw = agent_line("%1", "waiting", "", "n").replace("\u{1f}\u{1f}\u{1f}\u{1f}n", "\u{1f}fix-login\u{1f}\u{1f}\u{1f}n");
         let p = &parse_agents(&raw)["@1"][0];
         assert_eq!((p.title.as_str(), p.note.as_str()), ("fix-login", "n"));
     }

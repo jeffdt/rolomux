@@ -58,7 +58,7 @@ impl PickerState {
     }
 
     /// Blocked (waiting) agents that focus mode currently hides, in hidden
-    /// sessions or hidden windows, so the footer can say something needs you.
+    /// sessions, hidden windows or dormant panes, so the footer can say something needs you.
     pub fn hidden_blocked_count(&self) -> usize {
         if !self.focus_mode() {
             return 0;
@@ -66,8 +66,10 @@ impl PickerState {
         self.all
             .iter()
             .flat_map(|s| s.windows.iter().map(move |w| (s, w)))
-            .filter(|(s, w)| !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, w.active))
-            .flat_map(|(_, w)| self.window_agents(w))
+            .flat_map(|(s, w)| {
+                let hidden_window = !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, w.active);
+                self.window_agents(w).iter().filter(move |a| hidden_window || self.is_pane_dormant(&a.pane_id))
+            })
             .filter(|a| a.state == AgentState::Waiting)
             .count()
     }
@@ -231,6 +233,17 @@ impl PickerState {
         let Some(name) = self.cursor_session_name() else { return };
         self.dormant.remove(&name);
         self.dormant_windows.retain(|(session, _)| session != &name);
+        let ids: Vec<String> = self
+            .all
+            .iter()
+            .filter(|s| s.name == name)
+            .flat_map(|s| &s.windows)
+            .flat_map(|w| self.window_agents(w))
+            .map(|a| a.pane_id.clone())
+            .collect();
+        for id in ids {
+            self.dormant_panes.remove(&id);
+        }
         self.dirty = true;
         self.focus_session(&name);
     }
@@ -247,6 +260,7 @@ impl PickerState {
         let search_focus = self.search_cursor_name();
         self.dormant.clear();
         self.dormant_windows.clear();
+        self.dormant_panes.clear();
         self.dirty = true;
         if let Some(name) = command_focus {
             self.focus_session(&name);
@@ -566,6 +580,48 @@ mod tests {
         assert!(state.is_dormant("b"), "an unrelated session's dormant flag is untouched");
         assert!(state.dirty);
         assert_eq!(state.cursor_session_name().as_deref(), Some("a"), "cursor stays on the session that was cleared");
+    }
+
+    #[test]
+    fn undormant_session_clears_its_panes() {
+        let mut sessions = vec![s("a", 30, 1), s("b", 20, 2)];
+        sessions[0].windows = vec![Window { id: "@1".into(), index: 0, name: "e".into(), active: true }];
+        sessions[1].windows = vec![Window { id: "@2".into(), index: 0, name: "e".into(), active: true }];
+        let mut state = PickerState::build(sessions, &Config { groups: vec![], ..Default::default() });
+        state.set_agents(
+            [("@1", "%1"), ("@2", "%2")]
+                .into_iter()
+                .map(|(w, p)| {
+                    let pane = AgentPane { pane_id: p.into(), state: AgentState::Done, reported_state: AgentState::Done, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
+                    (w.to_string(), vec![pane])
+                })
+                .collect(),
+        );
+        state.dormant_panes.extend([("%1".to_string(), 0), ("%2".to_string(), 0)]);
+        state.focus_session("a");
+        state.undormant_session();
+        assert!(!state.is_pane_dormant("%1"));
+        assert!(state.is_pane_dormant("%2"));
+    }
+
+    #[test]
+    fn hidden_blocked_count_includes_pane_dormant_agents() {
+        let mut state = PickerState::build(vec![s("a", 30, 1)], &Config { groups: vec![], ..Default::default() });
+        let pane = |id: &str| AgentPane { pane_id: id.into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
+        state.all[0].windows[0].id = "@1".into();
+        state.set_agents([("@1".to_string(), vec![pane("%1"), pane("%2")])].into_iter().collect());
+        state.dormant_panes.insert("%1".into(), 0);
+        assert_eq!(state.hidden_blocked_count(), 0);
+        state.toggle_focus_mode();
+        assert_eq!(state.hidden_blocked_count(), 1);
+    }
+
+    #[test]
+    fn undormant_all_clears_panes() {
+        let mut state = PickerState::build(vec![s("a", 30, 1)], &Config { groups: vec![], ..Default::default() });
+        state.dormant_panes.insert("%1".into(), 0);
+        state.undormant_all();
+        assert!(!state.is_pane_dormant("%1"));
     }
 
     #[test]
