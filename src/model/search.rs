@@ -243,21 +243,6 @@ mod tests {
     }
 
     #[test]
-    fn live_mode_changes_never_rewrite_the_persisted_default() {
-        let sessions = vec![s("a", 30, 1)];
-        let cfg = Config { default_mode: DefaultMode::Search, ..Default::default() };
-        let mut state = PickerState::build(sessions, &cfg);
-        assert_eq!(state.mode, Mode::Search);
-        state.exit_search(); // navigates back to Picker at runtime
-        assert_eq!(state.mode, Mode::Picker);
-        assert_eq!(
-            state.default_mode,
-            DefaultMode::Search,
-            "startup preference is untouched by runtime navigation"
-        );
-    }
-
-    #[test]
     fn query_change_resets_to_top_and_move_wraps() {
         let sessions = vec![s("alpha", 1, 1), s("alto", 1, 2), s("alarm", 1, 3)];
         let cfg = Config { groups: vec![], ..Default::default() };

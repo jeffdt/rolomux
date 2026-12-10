@@ -25,7 +25,6 @@ rolomux - a fast tmux session picker
 
 Usage:
   rolomux            Launch the picker (intended via `tmux popup -E`)
-                     in the mode chosen by the Default mode setting
   rolomux --picker   Launch the picker in Picker mode
   rolomux --search   Launch the picker straight into fuzzy search
   rolomux --next     Switch to the next visible non-dormant session, no UI

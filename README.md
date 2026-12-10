@@ -148,7 +148,7 @@ While searching, section headers and jump numbers (sessions 1-20) are still hidd
 If focus mode is on, search results exclude dormant sessions, and the footer shows how many are currently hidden.
 Turn on the **Search window names** setting to match window names too.
 
-`rolomux --search` opens the popup straight into search, and `rolomux --picker` opens it in picker mode; either flag overrides the Default mode setting, so two binds can open different modes:
+`rolomux --search` opens the popup straight into search, and `rolomux --picker` opens it in picker mode (the default), so two binds can open different modes:
 
 ```tmux
 bind s display-popup -E -B -w 84 -h 60% "exec rolomux --picker"
@@ -243,7 +243,6 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 
 **Behavior**
 
-- **Default mode.** Whether the picker opens in Picker mode, straight into Search, or straight into the agent view, when launched without `--picker`, `--search` or `--agents`.
 - **Number dormant sessions.** Whether visible dormant sessions are included in jump numbering (sessions 1-20).
 - **Remember expanded sessions.** Off by default (every popup starts fully collapsed). When on, expanding or collapsing a session's window tree (`l`/`h`/`z`) persists across popups, so the sessions you're actively jumping between stay expanded.
 - **Clear dormant on attach.** Off by default. When on, opening rolomux while attached to a dormant session or window clears that flag, so you don't have to remember to press `d` yourself.

@@ -127,7 +127,6 @@ pub struct PickerState {
     /// non-inbox group; `Some` until a second `x` confirms it or any other
     /// key clears it. See `src/model/groups.rs`.
     pending_group_delete: Option<PendingGroupDelete>,
-    pub default_mode: DefaultMode,
     pub number_dormant_sessions: bool,
     pub remember_expanded_sessions: bool,
     pub clear_dormant_on_attach: bool,
@@ -216,7 +215,7 @@ impl PickerState {
             agents_hide_working: config.agents_hide_working,
             cursor: 0,
             dirty: false,
-            mode: config.default_mode.as_mode(),
+            mode: Mode::Picker,
             query: String::new(),
             search_cursor: 0,
             group_cursor: 0,
@@ -231,7 +230,6 @@ impl PickerState {
             group_reorder_blocked: false,
             break_out_blocked: false,
             pending_group_delete: None,
-            default_mode: config.default_mode,
             start_focus_mode: config.start_focus_mode,
             number_dormant_sessions: config.number_dormant_sessions,
             remember_expanded_sessions: config.remember_expanded_sessions,
@@ -526,7 +524,6 @@ impl PickerState {
         config.agents_layout = self.agents_layout;
         config.agents_hide_working = self.agents_hide_working;
         config.start_focus_mode = self.start_focus_mode;
-        config.default_mode = self.default_mode;
         config.number_dormant_sessions = self.number_dormant_sessions;
         config.new_group_color_policy = self.new_group_color_policy;
         config.static_color = self.static_color.clone();
@@ -1337,12 +1334,9 @@ mod tests {
     }
 
     #[test]
-    fn default_mode_is_picker() {
-        let sessions = vec![s("a", 30, 1)];
-        let cfg = Config { groups: vec![], ..Default::default() };
-        let state = PickerState::build(sessions, &cfg);
+    fn build_always_starts_in_picker_mode() {
+        let state = PickerState::build(vec![s("alpha", 1, 1)], &Config::default());
         assert_eq!(state.mode, Mode::Picker);
-        assert!(state.query.is_empty());
     }
 
     #[test]
@@ -1440,10 +1434,9 @@ mod tests {
     }
 
     #[test]
-    fn build_seeds_mode_and_fields_from_config_default_mode() {
+    fn build_seeds_fields_from_config() {
         let sessions = vec![s("a", 30, 1)];
         let cfg = Config {
-            default_mode: DefaultMode::Search,
             number_dormant_sessions: false,
             new_group_color_policy: ColorPolicy::Static,
             static_color: "red".to_string(),
@@ -1453,8 +1446,6 @@ mod tests {
             ..Default::default()
         };
         let state = PickerState::build(sessions, &cfg);
-        assert_eq!(state.mode, Mode::Search, "startup mode follows config.default_mode");
-        assert_eq!(state.default_mode, DefaultMode::Search);
         assert!(!state.number_dormant_sessions);
         assert_eq!(state.new_group_color_policy, ColorPolicy::Static);
         assert_eq!(state.static_color, "red");
@@ -1549,7 +1540,6 @@ mod tests {
         st.move_cursor(2); // land on window index 1
         st.toggle_dormant();
         st.border_color = "yellow".to_string();
-        st.default_mode = DefaultMode::Search;
         st.number_dormant_sessions = false;
         st.focus_mode = true;
         st.new_group_color_policy = ColorPolicy::Static;
@@ -1571,7 +1561,6 @@ mod tests {
 
         assert!(reloaded.agents_oldest_first && reloaded.agents_layout == AgentLayout::Flat);
         assert_eq!(reloaded.border_color, "yellow");
-        assert_eq!(reloaded.default_mode, DefaultMode::Search);
         assert!(!reloaded.number_dormant_sessions);
         assert!(reloaded.focus_mode);
         assert_eq!(reloaded.new_group_color_policy, ColorPolicy::Static);
@@ -1599,15 +1588,6 @@ mod tests {
         let st = PickerState::build_with_expanded(sessions, &cfg, vec!["alpha".to_string()]);
         assert!(st.is_expanded("alpha"));
         assert!(!st.is_expanded("beta"));
-    }
-
-    #[test]
-    fn rebuild_stays_in_the_tree_whatever_the_default_mode() {
-        for default_mode in [DefaultMode::Search, DefaultMode::Agents] {
-            let cfg = Config { default_mode, ..Default::default() };
-            assert_eq!(PickerState::build(vec![s("alpha", 1, 1)], &cfg).mode, default_mode.as_mode());
-            assert_eq!(PickerState::build_with_expanded(vec![s("alpha", 1, 1)], &cfg, vec![]).mode, Mode::Picker);
-        }
     }
 
     #[test]

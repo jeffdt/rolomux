@@ -1,5 +1,5 @@
 use crate::model::{
-    CaretStyle, ColorPolicy, DefaultMode, Group, HEADER_COLORS,
+    CaretStyle, ColorPolicy, Group, HEADER_COLORS,
     SessionMetric, StartFocusMode, ensure_inbox_last, ensure_single_inbox,
 };
 use serde::Deserialize;
@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 // v5 -> v6: the `agents_flat` bool becomes the three-way `agents_layout`
 // (`true` maps to `flat`, anything else to the default `states`).
 // `agents_flat` becomes migration-input-only.
-pub const CONFIG_VERSION: u32 = 6;
+pub const CONFIG_VERSION: u32 = 7;
 
 /// A single window-level dormant entry: `session`/`index` locate it the
 /// same way `SwitchWindow`/`focus_window` address any window, and `id`
@@ -117,7 +117,6 @@ pub struct Config {
     pub agents_layout: AgentLayout,
     /// Agent view leaves out agents that are working.
     pub agents_hide_working: bool,
-    pub default_mode: DefaultMode,
     pub number_dormant_sessions: bool,
     pub clear_dormant_on_attach: bool,
     pub search_window_names: bool,
@@ -178,7 +177,6 @@ impl Default for Config {
             agents_oldest_first: false,
             agents_layout: AgentLayout::default(),
             agents_hide_working: false,
-            default_mode: DefaultMode::default(),
             number_dormant_sessions: true,
             clear_dormant_on_attach: false,
             search_window_names: false,
@@ -219,8 +217,6 @@ struct RawGroup {
 
 #[derive(Deserialize, Default)]
 struct RawSettings {
-    #[serde(default)]
-    default_mode: Option<String>,
     #[serde(default)]
     number_dormant_sessions: Option<bool>,
     #[serde(default)]
@@ -266,7 +262,6 @@ struct RawSettings {
 
 #[derive(serde::Serialize)]
 struct OutSettings {
-    default_mode: String,
     number_dormant_sessions: bool,
     clear_dormant_on_attach: bool,
     search_window_names: bool,
@@ -404,12 +399,6 @@ impl Config {
         }
         ensure_single_inbox(&mut groups);
         ensure_inbox_last(&mut groups);
-        let default_mode = raw
-            .settings
-            .default_mode
-            .as_deref()
-            .map(DefaultMode::from_config_str)
-            .unwrap_or_default();
         let new_group_color_policy = raw
             .settings
             .new_group_color_policy
@@ -475,7 +464,6 @@ impl Config {
             agents_oldest_first: raw.agents_oldest_first,
             agents_layout,
             agents_hide_working: raw.agents_hide_working,
-            default_mode,
             number_dormant_sessions: raw.settings.number_dormant_sessions.unwrap_or(true),
             clear_dormant_on_attach: raw.settings.clear_dormant_on_attach.unwrap_or(false),
             search_window_names: raw.settings.search_window_names.unwrap_or(false),
@@ -540,7 +528,6 @@ impl Config {
             agents_layout: self.agents_layout,
             agents_hide_working: self.agents_hide_working,
             settings: OutSettings {
-                default_mode: self.default_mode.as_config_str().to_string(),
                 number_dormant_sessions: self.number_dormant_sessions,
                 clear_dormant_on_attach: self.clear_dormant_on_attach,
                 search_window_names: self.search_window_names,
@@ -1058,6 +1045,23 @@ mod tests {
     }
 
     #[test]
+    fn v6_default_mode_key_loads_and_is_dropped_on_save() {
+        let dir = std::env::temp_dir().join(format!("rolomux-v6-defaultmode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "config_version = 6\n\n[settings]\ndefault_mode = \"search\"\n").unwrap();
+
+        let cfg = Config::load_from(&path);
+        let out = dir.join("out.toml");
+        cfg.save_to(&out).unwrap();
+        let written = std::fs::read_to_string(&out).unwrap();
+        assert!(!written.contains("default_mode"));
+        assert!(written.contains("config_version = 7"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn v5_file_is_never_remigrated() {
         // Mirrors migration_does_not_rerun_once_versioned: a file already
         // stamped at the current version round-trips unchanged even if it
@@ -1068,12 +1072,12 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "config_version = 5\n\n[settings]\nnew_group_position = \"top\"\ndefault_mode = \"search\"\n",
+            "config_version = 5\n\n[settings]\nnew_group_position = \"top\"\nnumber_dormant_sessions = false\n",
         )
         .unwrap();
 
         let cfg = Config::load_from(&path);
-        assert_eq!(cfg.default_mode, DefaultMode::Search, "current-version file reads real settings normally");
+        assert!(!cfg.number_dormant_sessions, "current-version file reads real settings normally");
 
         let out = dir.join("out.toml");
         cfg.save_to(&out).unwrap();
@@ -1140,7 +1144,6 @@ mod tests {
     #[test]
     fn default_config_seeds_settings_from_header_colors() {
         let cfg = Config::default();
-        assert_eq!(cfg.default_mode, DefaultMode::Picker);
         assert!(cfg.number_dormant_sessions);
         assert_eq!(cfg.new_group_color_policy, ColorPolicy::Rotate);
         assert_eq!(cfg.static_color, "cyan");
@@ -1159,7 +1162,6 @@ mod tests {
         // A config_version=1 file from before [settings] existed.
         std::fs::write(&path, "config_version = 1\nsort = \"activity\"\n").unwrap();
         let cfg = Config::load_from(&path);
-        assert_eq!(cfg.default_mode, DefaultMode::Picker);
         assert!(cfg.number_dormant_sessions);
         assert_eq!(cfg.new_group_color_policy, ColorPolicy::Rotate);
         assert_eq!(cfg.static_color, "cyan");
@@ -1312,7 +1314,6 @@ inbox = true
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         let cfg = Config {
-            default_mode: DefaultMode::Search,
             number_dormant_sessions: false,
             new_group_color_policy: ColorPolicy::Static,
             static_color: "magenta".to_string(),
@@ -1324,7 +1325,6 @@ inbox = true
         cfg.save_to(&path).unwrap();
         let reloaded = Config::load_from(&path);
         assert!(reloaded.search_window_names);
-        assert_eq!(reloaded.default_mode, DefaultMode::Search);
         assert!(!reloaded.number_dormant_sessions);
         assert_eq!(reloaded.new_group_color_policy, ColorPolicy::Static);
         assert_eq!(reloaded.static_color, "magenta");

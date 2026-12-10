@@ -25,7 +25,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
     let mut selected_line: Option<usize> = None;
     for (i, row) in rows.iter().enumerate() {
         match row {
-            SettingsRow::DefaultMode => push_settings_section_header(&mut items, "BEHAVIOR", Color::Blue, list_area.width),
+            SettingsRow::DormantNumbering => push_settings_section_header(&mut items, "BEHAVIOR", Color::Blue, list_area.width),
             SettingsRow::BorderColorPolicy => push_settings_section_header(&mut items, "COLORS", Color::Magenta, list_area.width),
             SettingsRow::InboxIcon => push_settings_section_header(&mut items, "APPEARANCE", Color::Green, list_area.width),
             _ => {}
@@ -38,14 +38,6 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
         let changed = row.is_changed(state);
         let value = |text: &str| vec![Span::raw(text.to_string())];
         let line = match row {
-            SettingsRow::DefaultMode => settings_row_line(
-                *row,
-                "Default mode",
-                value(default_mode_label(state.default_mode)),
-                changed,
-                selected,
-                width,
-            ),
             SettingsRow::DormantNumbering => settings_row_line(
                 *row,
                 "Number dormant sessions",
@@ -389,14 +381,6 @@ fn settings_color_option_line(name: &str, current: &str, selected: bool) -> Line
     ])
 }
 
-fn default_mode_label(m: DefaultMode) -> &'static str {
-    match m {
-        DefaultMode::Picker => "Picker",
-        DefaultMode::Search => "Search",
-        DefaultMode::Agents => "Agents",
-    }
-}
-
 fn dormant_numbering_label(number_dormant_sessions: bool) -> &'static str {
     if number_dormant_sessions { "On" } else { "Off" }
 }
@@ -509,10 +493,10 @@ mod tests {
 
     #[test]
     fn settings_row_line_pushes_the_value_flush_right_with_one_cell_of_padding() {
-        let line = settings_row_line(SettingsRow::DefaultMode, "Default mode", vec![Span::raw("Picker")], false, false, 40);
+        let line = settings_row_line(SettingsRow::DormantNumbering, "Number dormant sessions", vec![Span::raw("Picker")], false, false, 40);
         let text = rendered(&line);
         assert_eq!(line.width(), 39, "fills the row except the trailing padding cell");
-        let left = "\u{2502}1  Default mode";
+        let left = "\u{2502}1  Number dormant sessions";
         let gap = 39 - left.chars().count() - "Picker".len();
         assert_eq!(text, format!("{left}{}Picker", " ".repeat(gap)));
     }

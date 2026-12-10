@@ -1,58 +1,8 @@
 //! Pure data types, enums, constants, and small free helpers shared across the
 //! `model` submodules. No `PickerState` methods live here.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DefaultMode {
-    #[default]
-    Picker,
-    Search,
-    Agents,
-}
-
-impl DefaultMode {
-    pub fn from_config_str(s: &str) -> DefaultMode {
-        match s {
-            "search" => DefaultMode::Search,
-            // "command" is the pre-rename spelling still sitting in older configs; keep it readable.
-            "picker" | "command" => DefaultMode::Picker,
-            "agents" => DefaultMode::Agents,
-            _ => DefaultMode::Picker,
-        }
-    }
-
-    pub fn as_config_str(self) -> &'static str {
-        match self {
-            DefaultMode::Picker => "picker",
-            DefaultMode::Search => "search",
-            DefaultMode::Agents => "agents",
-        }
-    }
-
-    /// The next value, wrapping: Picker, Search, Agents.
-    pub fn next(self) -> DefaultMode {
-        match self {
-            DefaultMode::Picker => DefaultMode::Search,
-            DefaultMode::Search => DefaultMode::Agents,
-            DefaultMode::Agents => DefaultMode::Picker,
-        }
-    }
-
-    /// The previous value, wrapping.
-    pub fn prev(self) -> DefaultMode {
-        self.next().next()
-    }
-
-    pub fn as_mode(self) -> Mode {
-        match self {
-            DefaultMode::Picker => Mode::Picker,
-            DefaultMode::Search => Mode::Search,
-            DefaultMode::Agents => Mode::Agents,
-        }
-    }
-}
-
 /// Governs which timestamp the session-row metadata column reflects. A
-/// 3-state cycle (unlike `DefaultMode`'s 2-state toggle), so `h`, `l`, and
+/// 3-state cycle so `h`, `l`, and
 /// `Enter`/`Space` on the Session Metadata settings row all call `next()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SessionMetric {
@@ -260,9 +210,7 @@ pub const INITIAL_FOCUS: InitialFocus = InitialFocus::CurrentSession;
 /// group altitude, an in-picker cursor altitude for group-management
 /// operations (create, rename, recolor, reorder, delete) with session rows
 /// still rendered underneath; `Settings` is the full-screen settings
-/// overlay. Which mode the picker launches in is governed by the persisted
-/// `default_mode` preference (`Config::default_mode`, of type
-/// `DefaultMode`), read once at `build` time -- see `DefaultMode::as_mode`.
+/// overlay. The picker launches in `Picker` unless a launch flag says otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Picker,
@@ -593,29 +541,6 @@ mod tests {
         assert_eq!(ColorPolicy::default(), ColorPolicy::Rotate);
     }
 
-    #[test]
-    fn default_mode_cycles_both_ways_and_maps_to_mode() {
-        assert_eq!(DefaultMode::Picker.next(), DefaultMode::Search);
-        assert_eq!(DefaultMode::Search.next(), DefaultMode::Agents);
-        assert_eq!(DefaultMode::Agents.next(), DefaultMode::Picker);
-        assert_eq!(DefaultMode::Picker.prev(), DefaultMode::Agents);
-        assert_eq!(DefaultMode::Agents.prev(), DefaultMode::Search);
-        assert_eq!(DefaultMode::Agents.as_mode(), Mode::Agents);
-        assert_eq!(DefaultMode::from_config_str(DefaultMode::Agents.as_config_str()), DefaultMode::Agents);
-        assert_eq!(DefaultMode::Picker.as_mode(), Mode::Picker);
-        assert_eq!(DefaultMode::Search.as_mode(), Mode::Search);
-        assert_eq!(DefaultMode::Picker.as_config_str(), "picker");
-        assert_eq!(DefaultMode::Search.as_config_str(), "search");
-    }
-
-    #[test]
-    fn default_mode_reads_legacy_command_value_as_picker() {
-        assert_eq!(DefaultMode::from_config_str("search"), DefaultMode::Search);
-        assert_eq!(DefaultMode::from_config_str("picker"), DefaultMode::Picker);
-        assert_eq!(DefaultMode::from_config_str("command"), DefaultMode::Picker, "legacy pre-rename value must keep loading as Picker");
-        assert_eq!(DefaultMode::from_config_str("garbage"), DefaultMode::Picker);
-        assert_eq!(DefaultMode::default(), DefaultMode::Picker);
-    }
 
     #[test]
     fn session_metric_next_cycles_through_all_three_and_wraps() {
