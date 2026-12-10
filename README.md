@@ -148,7 +148,7 @@ While searching, section headers and jump numbers (sessions 1-20) are still hidd
 If focus mode is on, search results exclude dormant sessions, and the footer shows how many are currently hidden.
 Turn on the **Search window names** setting to match window names too.
 
-`rolomux --search` opens the popup straight into search, and `rolomux --picker` opens it in picker mode (the default), so two binds can open different modes:
+`rolomux --search` opens the popup straight into search, and `rolomux --picker` opens it in picker mode. Without either flag the popup opens in the picker, so two binds can open different modes:
 
 ```tmux
 bind s display-popup -E -B -w 84 -h 60% "exec rolomux --picker"
@@ -252,10 +252,9 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 
 **Colors**
 
-- **Border color.** How rolomux's own border frame color is chosen: always use one Static color (default), Rotate through the border palette each time the popup opens, or pick a Random one each time.
-- **Border palette.** Which of the 16 colors from your terminal theme are in the rotation for the border. Dims while Border color is Static, since the palette has no effect in that mode.
+- **Border color.** How rolomux's own border frame color is chosen: always use one Static color (default), Rotate through the palette each time the popup opens, or pick a Random one each time.
+- **Palette.** Which of the 16 colors from your terminal theme Border color and New group color draw from when set to Rotate or Random. Dims while both are Static.
 - **New group color.** How a newly created group picks its header color: Rotate through the palette in order, pick a Random color each time, or always use one Static color.
-- **Group palette.** Which of the 16 colors from your terminal theme are in the rotation for new group headers. Dims while New group color is Static, for the same reason.
 - **Shortcut highlight color.** The color used to highlight keys in the shortcut legend.
 
 **Appearance**
