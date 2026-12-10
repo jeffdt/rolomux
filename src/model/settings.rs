@@ -45,6 +45,7 @@ pub enum SettingsRow {
     BackgroundBadge,
     AgentBadges,
     AgentAutoRefresh,
+    StaleAfter,
 }
 
 /// The 18 top-level Settings rows in fixed display/jump-number order.
@@ -55,7 +56,7 @@ pub enum SettingsRow {
 /// this array without updating every fixed-position test that references it
 /// (`settings_visible_rows_collapsed_shows_eighteen_rows_in_order` and the
 /// `settings_move_cursor` row-index tests throughout this file).
-const TOP_LEVEL_ROWS: [SettingsRow; 19] = [
+const TOP_LEVEL_ROWS: [SettingsRow; 20] = [
     SettingsRow::DefaultMode,
     SettingsRow::DormantNumbering,
     SettingsRow::RememberExpanded,
@@ -75,9 +76,13 @@ const TOP_LEVEL_ROWS: [SettingsRow; 19] = [
     SettingsRow::BackgroundBadge,
     SettingsRow::AgentBadges,
     SettingsRow::AgentAutoRefresh,
+    SettingsRow::StaleAfter,
 ];
 
 /// Digits and Alt+digits give 20 jump slots; top-level rows past that are reached with j/k.
+/// Allowed `stale_after_hours` values in cycle order; 0 is off.
+const STALE_AFTER_HOURS: [u32; 6] = [0, 1, 3, 6, 12, 24];
+
 const MAX_JUMP_NUMBER: usize = 20;
 
 impl SettingsRow {
@@ -192,6 +197,10 @@ impl SettingsRow {
                 "The agent view only refreshes manually, with r."
             }
             .to_string(),
+            SettingsRow::StaleAfter => match state.stale_after_hours {
+                0 => "Agents never move to the STALE section.".to_string(),
+                h => format!("Blocked and done agents untouched for {h}h move to a STALE section at the bottom of the agent view."),
+            },
         }
     }
 
@@ -230,6 +239,7 @@ impl SettingsRow {
             SettingsRow::BackgroundBadge => state.background_badge != d.background_badge,
             SettingsRow::AgentBadges => state.agent_badges != d.agent_badges,
             SettingsRow::AgentAutoRefresh => state.agent_auto_refresh != d.agent_auto_refresh,
+            SettingsRow::StaleAfter => state.stale_after_hours != d.stale_after_hours,
         }
     }
 
@@ -463,6 +473,18 @@ impl PickerState {
         self.dirty = true;
     }
 
+    /// Steps `stale_after_hours` through `STALE_AFTER_HOURS`, wrapping at the ends.
+    /// An off-list loaded value moves to the next larger (or smaller) allowed one.
+    fn cycle_stale_after(&mut self, forward: bool) {
+        let cur = self.stale_after_hours;
+        self.stale_after_hours = if forward {
+            STALE_AFTER_HOURS.iter().copied().find(|&h| h > cur).unwrap_or(0)
+        } else {
+            STALE_AFTER_HOURS.iter().rev().copied().find(|&h| h < cur).unwrap_or(STALE_AFTER_HOURS[STALE_AFTER_HOURS.len() - 1])
+        };
+        self.dirty = true;
+    }
+
     fn toggle_agent_badges(&mut self) {
         self.agent_badges = !self.agent_badges;
         self.dirty = true;
@@ -525,6 +547,7 @@ impl PickerState {
             SettingsRow::CaretBlink => self.toggle_caret_blink(),
             SettingsRow::AgentBadges => self.toggle_agent_badges(),
             SettingsRow::AgentAutoRefresh => self.toggle_agent_auto_refresh(),
+            SettingsRow::StaleAfter => self.cycle_stale_after(false),
         }
     }
 
@@ -572,6 +595,7 @@ impl PickerState {
             SettingsRow::CaretBlink => self.toggle_caret_blink(),
             SettingsRow::AgentBadges => self.toggle_agent_badges(),
             SettingsRow::AgentAutoRefresh => self.toggle_agent_auto_refresh(),
+            SettingsRow::StaleAfter => self.cycle_stale_after(true),
         }
     }
 
@@ -597,7 +621,8 @@ impl PickerState {
             | SettingsRow::CaretBlink
             | SettingsRow::BackgroundBadge
             | SettingsRow::AgentBadges
-            | SettingsRow::AgentAutoRefresh => self.settings_step_right(),
+            | SettingsRow::AgentAutoRefresh
+            | SettingsRow::StaleAfter => self.settings_step_right(),
             SettingsRow::ShortcutColor => self.expand_shortcut_color(),
             SettingsRow::ShortcutColorOption(idx) => self.select_shortcut_color(idx),
             SettingsRow::Palette => {}
@@ -803,6 +828,7 @@ impl PickerState {
             SettingsRow::BackgroundBadge => self.background_badge = d.background_badge.clone(),
             SettingsRow::AgentBadges => self.agent_badges = d.agent_badges,
             SettingsRow::AgentAutoRefresh => self.agent_auto_refresh = d.agent_auto_refresh,
+            SettingsRow::StaleAfter => self.stale_after_hours = d.stale_after_hours,
         }
     }
 
@@ -1318,6 +1344,7 @@ mod tests {
                 SettingsRow::BackgroundBadge,
                 SettingsRow::AgentBadges,
                 SettingsRow::AgentAutoRefresh,
+                SettingsRow::StaleAfter,
             ]
         );
     }
@@ -1353,6 +1380,32 @@ mod tests {
         st.settings_activate();
         assert!(!st.agent_auto_refresh && st.dirty);
         assert!(SettingsRow::AgentAutoRefresh.is_changed(&st));
+    }
+
+    #[test]
+    fn stale_after_cycles_forward_and_back_and_resets() {
+        let mut st = settings_state();
+        st.settings_move_cursor(19);
+        assert_eq!(st.current_settings_row(), SettingsRow::StaleAfter);
+        assert_eq!(st.stale_after_hours, 0);
+        for expected in [1, 3, 6, 12, 24, 0] {
+            st.settings_step_right();
+            assert_eq!(st.stale_after_hours, expected);
+        }
+        st.settings_step_left();
+        assert_eq!(st.stale_after_hours, 24);
+        st.settings_activate();
+        assert_eq!(st.stale_after_hours, 0);
+        st.stale_after_hours = 5;
+        st.settings_step_right();
+        assert_eq!(st.stale_after_hours, 6);
+        st.stale_after_hours = 5;
+        st.settings_step_left();
+        assert_eq!(st.stale_after_hours, 3);
+        assert!(SettingsRow::StaleAfter.is_changed(&st));
+        assert!(SettingsRow::StaleAfter.description(&st).contains("untouched for 3h"));
+        st.settings_reset_row();
+        assert_eq!(st.stale_after_hours, 0);
     }
 
     #[test]

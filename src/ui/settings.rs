@@ -182,6 +182,13 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             SettingsRow::AgentAutoRefresh => {
                 settings_row_line(*row, "Auto refresh", value(caret_blink_label(state.agent_auto_refresh)), changed, selected, width)
             }
+            SettingsRow::StaleAfter => {
+                let label = match state.stale_after_hours {
+                    0 => "Off".to_string(),
+                    h => format!("{h}h"),
+                };
+                settings_row_line(*row, "Stale after", value(&label), changed, selected, width)
+            }
         };
         let dim_unused_palette = match row {
             SettingsRow::BorderPalette | SettingsRow::BorderPaletteColor(_) => {

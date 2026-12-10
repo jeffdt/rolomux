@@ -120,6 +120,8 @@ pub struct Config {
     pub agent_badges: bool,
     /// Whether the agent view re-gathers agent state on its own while open.
     pub agent_auto_refresh: bool,
+    /// Hours of inactivity after which blocked and done agents move to the STALE section; 0 disables it.
+    pub stale_after_hours: u32,
     pub remember_expanded_sessions: bool,
     pub expanded: Vec<String>,
     pub session_metric: SessionMetric,
@@ -176,6 +178,7 @@ impl Default for Config {
             background_badge: "↻".to_string(),
             agent_badges: true,
             agent_auto_refresh: true,
+            stale_after_hours: 0,
             remember_expanded_sessions: false,
             expanded: Vec::new(),
             session_metric: SessionMetric::default(),
@@ -230,6 +233,8 @@ struct RawSettings {
     #[serde(default)]
     agent_auto_refresh: Option<bool>,
     #[serde(default)]
+    stale_after_hours: Option<u32>,
+    #[serde(default)]
     remember_expanded_sessions: Option<bool>,
     #[serde(default)]
     session_metric: Option<String>,
@@ -261,6 +266,7 @@ struct OutSettings {
     background_badge: String,
     agent_badges: bool,
     agent_auto_refresh: bool,
+    stale_after_hours: u32,
     remember_expanded_sessions: bool,
     session_metric: String,
     start_focus_mode: String,
@@ -465,6 +471,7 @@ impl Config {
             background_badge,
             agent_badges,
             agent_auto_refresh: raw.settings.agent_auto_refresh.unwrap_or(true),
+            stale_after_hours: raw.settings.stale_after_hours.unwrap_or(0),
             remember_expanded_sessions: raw.settings.remember_expanded_sessions.unwrap_or(false),
             expanded: raw.expanded,
             session_metric,
@@ -528,6 +535,7 @@ impl Config {
                 background_badge: self.background_badge.clone(),
                 agent_badges: self.agent_badges,
                 agent_auto_refresh: self.agent_auto_refresh,
+                stale_after_hours: self.stale_after_hours,
                 remember_expanded_sessions: self.remember_expanded_sessions,
                 session_metric: self.session_metric.as_config_str().to_string(),
                 start_focus_mode: self.start_focus_mode.as_config_str().to_string(),
@@ -1370,6 +1378,19 @@ inbox = true
         let cfg = Config { background_badge: "◔".to_string(), ..Default::default() };
         cfg.save_to(&path).unwrap();
         assert_eq!(Config::load_from(&path).background_badge, "◔");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stale_after_hours_round_trips_and_absent_key_loads_off() {
+        assert_eq!(Config::default().stale_after_hours, 0);
+        let dir = std::env::temp_dir().join(format!("rolomux-stale-after-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        Config { stale_after_hours: 6, ..Default::default() }.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path).stale_after_hours, 6);
+        std::fs::write(&path, "[settings]\ninbox_icon = \"♧\"\n").unwrap();
+        assert_eq!(Config::load_from(&path).stale_after_hours, 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 
