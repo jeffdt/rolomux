@@ -243,7 +243,7 @@ impl SettingsRow {
         }
     }
 
-    /// This row's stable 1-based jump number (1-18), or `None` for a child
+    /// This row's stable 1-based jump number (1-20), or `None` for a child
     /// row (`ShortcutColorOption`/`PaletteColor`) -- those are reached by
     /// first jumping to their parent, not directly, since there are only
     /// 20 digit slots and up to 32 possible children across both pickers.
@@ -1350,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    fn jump_number_assigns_one_through_eighteen_to_top_level_rows_in_order() {
+    fn jump_number_assigns_one_through_twenty_to_top_level_rows_in_order() {
         assert_eq!(SettingsRow::DefaultMode.jump_number(), Some(1));
         assert_eq!(SettingsRow::DormantNumbering.jump_number(), Some(2));
         assert_eq!(SettingsRow::SearchWindowNames.jump_number(), Some(8));

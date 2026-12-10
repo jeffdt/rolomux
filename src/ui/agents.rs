@@ -50,7 +50,7 @@ impl Section {
 
     fn color(self) -> Color {
         match self {
-            Self::Pinned => Color::Blue,
+            Self::Pinned => Color::Cyan,
             Self::State(state) => agent_color(state),
             // Neither blocked red nor done yellow, since it holds both.
             Self::NeedsAttention => Color::Magenta,
@@ -237,6 +237,9 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
         let mut working_start: Option<usize> = None;
         for (i, row) in rows.iter().enumerate() {
             let section = Section::of(row, state.agents_layout);
+            if section.is_none() && current.take().is_some() {
+                items.push(ListItem::new(Line::from("")));
+            }
             if let Some(section) = section.filter(|s| current != Some(*s)) {
                 if section == Section::State(AgentState::Working) {
                     working_start = Some(items.len());
@@ -667,8 +670,21 @@ mod tests {
             let lines = text_of(&buf);
             let header = row_with(&buf, "PINNED");
             assert!(header < lines.iter().position(|l| l.contains("beta")).unwrap() as u16, "{layout:?}");
-            assert!(lines[header as usize + 1].contains("alpha") && lines[header as usize + 1].contains('1'), "{layout:?}");
+            let pinned_row = header as usize + 1;
+            assert!(lines[pinned_row].contains("alpha") && lines[pinned_row].contains('1'), "{layout:?}");
+            let glyph_x = (0..buf.area.width).find(|x| "·✢✳✶✻✽".contains(buf[(*x, pinned_row as u16)].symbol())).unwrap_or_else(|| panic!("no glyph {layout:?}"));
+            assert_eq!(buf[(glyph_x, pinned_row as u16)].fg, agent_color(AgentState::Working), "{layout:?}");
         }
+    }
+
+    #[test]
+    fn flat_layout_separates_pinned_block_from_unpinned_rows() {
+        let mut st = with_layout(AgentLayout::Flat);
+        st.toggle_agent_pin();
+        let lines = text_of(&render(&st, None));
+        let pinned = lines.iter().position(|l| l.contains("PINNED")).unwrap();
+        assert!(lines[pinned + 1].contains("alpha") || lines[pinned + 1].contains("beta") || lines[pinned + 1].contains("gamma"));
+        assert!(lines[pinned + 2].trim_matches(|c: char| !c.is_alphanumeric()).is_empty(), "{lines:?}");
     }
 
     #[test]

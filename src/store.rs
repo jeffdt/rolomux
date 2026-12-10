@@ -1522,6 +1522,17 @@ inbox = true
     }
 
     #[test]
+    fn pinned_panes_round_trip_in_order() {
+        let dir = std::env::temp_dir().join(format!("rolomux-pinned-round-trip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let cfg = Config { pinned_panes: vec![pp("work", 1, 0, "%5"), pp("alpha", 0, 2, "%3")], ..Default::default() };
+        cfg.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path).pinned_panes, cfg.pinned_panes);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn restart_keeps_window_at_same_location() {
         let mut cfg = Config { dormant_windows: vec![dw("a", 1, "@5")], server_start: 100, ..Default::default() };
         let changed = cfg.reconcile(&live_ids(&["a"]), &live_windows(&[("a", 1, "@9")]), &[], 200);

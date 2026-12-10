@@ -22,7 +22,7 @@ impl PickerState {
             .copied()
             .chain(unlisted)
             .flat_map(|sess| {
-                let here = |win: &super::Window| win.active && self.current_session.as_deref() == Some(sess.name.as_str());
+                let here = |win: &super::Window| self.is_here(&sess.name, win);
                 sess.windows.iter().flat_map(move |win| {
                     self.window_agents(win).iter().filter_map(move |p| {
                         let pinned = self.is_pane_pinned(&p.pane_id);

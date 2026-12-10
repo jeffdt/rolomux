@@ -668,6 +668,11 @@ impl PickerState {
         self.dormant_panes.contains_key(pane_id)
     }
 
+    /// Whether `win` of `session` is the window the popup was opened from.
+    pub(super) fn is_here(&self, session: &str, win: &Window) -> bool {
+        win.active && self.current_session.as_deref() == Some(session)
+    }
+
     /// Whether the agent pane `pane_id` is pinned to the top of the agent view.
     pub fn is_pane_pinned(&self, pane_id: &str) -> bool {
         self.pinned_panes.iter().any(|id| id == pane_id)
