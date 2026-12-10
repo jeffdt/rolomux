@@ -65,6 +65,8 @@ pub struct PickerState {
     dormant_windows: HashSet<(String, u32)>,
     /// Parked agent panes by pane id, with the agent's `since` when parked.
     dormant_panes: HashMap<String, i64>,
+    /// Pinned agent pane ids in pin order.
+    pinned_panes: Vec<String>,
     focus_mode: bool,
     /// Session-only suspension of focus mode; never persisted.
     peeking: bool,
@@ -201,6 +203,7 @@ impl PickerState {
                 .map(|w| (w.session.clone(), w.index))
                 .collect(),
             dormant_panes: config.dormant_panes.iter().map(|p| (p.id.clone(), p.since)).collect(),
+            pinned_panes: config.pinned_panes.iter().map(|p| p.id.clone()).collect(),
             focus_mode: match config.start_focus_mode {
                 StartFocusMode::Remember => config.focus_mode,
                 StartFocusMode::Always => true,
@@ -505,6 +508,19 @@ impl PickerState {
                 live.or_else(|| config.dormant_panes.iter().find(|p| &p.id == id).cloned().map(|p| crate::store::DormantPane { since, ..p }))
             })
             .collect();
+        config.pinned_panes = self
+            .pinned_panes
+            .iter()
+            .filter_map(|id| {
+                let live = self.all.iter().find_map(|s| {
+                    s.windows.iter().find_map(|w| {
+                        let a = self.window_agents(w).iter().find(|a| &a.pane_id == id)?;
+                        Some(crate::store::PinnedPane { session: s.name.clone(), window: w.index, pane: a.pane_index, id: id.clone() })
+                    })
+                });
+                live.or_else(|| config.pinned_panes.iter().find(|p| &p.id == id).cloned())
+            })
+            .collect();
         config.focus_mode = self.focus_mode;
         config.agents_oldest_first = self.agents_oldest_first;
         config.agents_layout = self.agents_layout;
@@ -650,6 +666,11 @@ impl PickerState {
     /// window's and session's own flags.
     pub fn is_pane_dormant(&self, pane_id: &str) -> bool {
         self.dormant_panes.contains_key(pane_id)
+    }
+
+    /// Whether the agent pane `pane_id` is pinned to the top of the agent view.
+    pub fn is_pane_pinned(&self, pane_id: &str) -> bool {
+        self.pinned_panes.iter().any(|id| id == pane_id)
     }
 
     /// Whether `agent` in window `win` of session `session` is dormant through

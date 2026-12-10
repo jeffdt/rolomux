@@ -288,6 +288,8 @@ pub struct AgentRow {
     pub dormant: bool,
     /// Not working and idle past `stale_after_hours`, so the row sorts into the STALE section.
     pub stale: bool,
+    /// Pinned to the top of the view; never dormant or stale while pinned.
+    pub pinned: bool,
     /// The window the popup was opened from, marked like the tree's attached dot.
     pub here: bool,
 }

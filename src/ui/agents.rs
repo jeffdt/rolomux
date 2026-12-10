@@ -16,6 +16,7 @@ const PATH_GAP: &str = "   ";
 /// A section of the agent list, as its header names it.
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
+    Pinned,
     State(AgentState),
     NeedsAttention,
     Stale,
@@ -25,6 +26,7 @@ enum Section {
 impl Section {
     fn of(row: &AgentRow, layout: AgentLayout) -> Option<Self> {
         match layout {
+            _ if row.pinned => Some(Self::Pinned),
             _ if row.dormant => (layout != AgentLayout::Flat).then_some(Self::Dormant),
             _ if row.stale => Some(Self::Stale),
             AgentLayout::States => Some(Self::State(row.state)),
@@ -36,6 +38,7 @@ impl Section {
 
     fn title(self) -> &'static str {
         match self {
+            Self::Pinned => "PINNED",
             Self::State(AgentState::Waiting) => "BLOCKED",
             Self::State(AgentState::Done) => "DONE",
             Self::State(AgentState::Working) => "WORKING",
@@ -47,6 +50,7 @@ impl Section {
 
     fn color(self) -> Color {
         match self {
+            Self::Pinned => Color::Blue,
             Self::State(state) => agent_color(state),
             // Neither blocked red nor done yellow, since it holds both.
             Self::NeedsAttention => Color::Magenta,
@@ -178,8 +182,8 @@ fn detail_lines(row: Option<&AgentRow>, width: usize) -> Vec<Line<'static>> {
 
 /// The footer hint. Toggle keys name what pressing them does: `f` reads `show`
 /// while focus mode hides agents (as in the tree), `s` the other sort order,
-/// `g` the layout after this one, `w` whether working agents are hidden or shown. `q` is
-/// left off to fit the card; it quits like `Esc` everywhere.
+/// `g` the layout after this one, `w` whether working agents are hidden or shown, `p` whether
+/// the selected agent is pinned. `r` and `q` are left off to fit the card; `r` reloads and `q` quits like `Esc`.
 fn agents_footer_hint(state: &PickerState) -> String {
     let focus = if state.focus_mode() { "show" } else { "focus" };
     let sort = if state.agents_oldest_first { "new" } else { "old" };
@@ -189,7 +193,11 @@ fn agents_footer_hint(state: &PickerState) -> String {
         AgentLayout::Flat => "states",
     };
     let working = if state.agents_hide_working { "show" } else { "hide" };
-    format!("1-9 jump · f {focus} · s {sort} · g {layout} · d park · w {working} · r reload · a tree")
+    let pin = match state.agent_rows().get(state.agent_cursor()) {
+        Some(row) if row.pinned => "unpin",
+        _ => "pin",
+    };
+    format!("1-9 jump · f {focus} · s {sort} · g {layout} · d park · p {pin} · w {working} · a tree")
 }
 
 /// Draws the agent view: rows under per-state headers (or one flat list), plus the footer.
@@ -565,7 +573,7 @@ mod tests {
 
     #[test]
     fn footer_lists_agent_view_keys() {
-        assert_eq!(agents_footer_hint(&mixed()), "1-9 jump · f focus · s old · g attention · d park · w hide · r reload · a tree");
+        assert_eq!(agents_footer_hint(&mixed()), "1-9 jump · f focus · s old · g attention · d park · p pin · w hide · a tree");
     }
 
     #[test]
@@ -575,7 +583,7 @@ mod tests {
         st.agents_layout = AgentLayout::Flat;
         st.toggle_agent_hide_working();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(text.contains("s new · g states · d park · w show"));
+        assert!(text.contains("s new · g states · d park · p pin · w show"));
     }
 
     #[test]
@@ -645,6 +653,30 @@ mod tests {
             let x = (0..buf.area.width).find(|x| buf[(*x, dormant)].symbol() == "D").unwrap();
             assert_eq!(buf[(x, dormant)].fg, Color::DarkGray);
         }
+    }
+
+    #[test]
+    fn pinned_section_renders_first_with_number_one() {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let mut st = with_layout(layout);
+            while st.agent_rows()[st.agent_cursor()].pane_id != "%1" {
+                st.agent_move(1);
+            }
+            st.toggle_agent_pin();
+            let buf = render(&st, None);
+            let lines = text_of(&buf);
+            let header = row_with(&buf, "PINNED");
+            assert!(header < lines.iter().position(|l| l.contains("beta")).unwrap() as u16, "{layout:?}");
+            assert!(lines[header as usize + 1].contains("alpha") && lines[header as usize + 1].contains('1'), "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn footer_offers_unpin_on_a_pinned_row() {
+        let mut st = mixed();
+        assert!(agents_footer_hint(&st).contains("p pin"));
+        st.toggle_agent_pin();
+        assert!(agents_footer_hint(&st).contains("p unpin"));
     }
 
     #[test]

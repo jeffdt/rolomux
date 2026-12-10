@@ -70,7 +70,7 @@ impl PickerState {
                 let hidden_window = !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, w.active && self.current_session.as_deref() == Some(s.name.as_str()));
                 self.window_agents(w).iter().filter(move |a| hidden_window || self.is_pane_dormant(&a.pane_id))
             })
-            .filter(|a| a.state == AgentState::Waiting)
+            .filter(|a| a.state == AgentState::Waiting && !self.is_pane_pinned(&a.pane_id))
             .count()
     }
 

@@ -65,6 +65,17 @@ pub struct DormantPane {
     pub since: i64,
 }
 
+/// A pinned agent pane, located and recovered exactly like a `DormantPane`.
+/// Entries keep their pin order.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PinnedPane {
+    pub session: String,
+    pub window: u32,
+    pub pane: u32,
+    #[serde(default)]
+    pub id: String,
+}
+
 /// How the agent view arranges its rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -95,7 +106,9 @@ pub struct Config {
     pub dormant: Vec<String>,
     pub dormant_windows: Vec<DormantWindow>,
     pub dormant_panes: Vec<DormantPane>,
-    /// tmux server start time the pane ids in `dormant_panes` belong to.
+    /// Agent panes pinned to the top of the agent view, in pin order.
+    pub pinned_panes: Vec<PinnedPane>,
+    /// tmux server start time the pane ids in `dormant_panes` and `pinned_panes` belong to.
     pub server_start: i64,
     pub focus_mode: bool,
     /// Agent view lists the longest-waiting agent first instead of the newest.
@@ -159,6 +172,7 @@ impl Default for Config {
             dormant: Vec::new(),
             dormant_windows: Vec::new(),
             dormant_panes: Vec::new(),
+            pinned_panes: Vec::new(),
             server_start: 0,
             focus_mode: false,
             agents_oldest_first: false,
@@ -298,6 +312,8 @@ struct RawConfig {
     #[serde(default)]
     dormant_panes: Vec<DormantPane>,
     #[serde(default)]
+    pinned_panes: Vec<PinnedPane>,
+    #[serde(default)]
     server_start: i64,
     // migration input only, superseded by `focus_mode` at version 4
     #[serde(default)]
@@ -338,6 +354,7 @@ struct OutConfig {
     dormant: Vec<String>,
     dormant_windows: Vec<DormantWindow>,
     dormant_panes: Vec<DormantPane>,
+    pinned_panes: Vec<PinnedPane>,
     server_start: i64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     focus_mode: bool,
@@ -452,6 +469,7 @@ impl Config {
             dormant: raw.dormant,
             dormant_windows: raw.dormant_windows,
             dormant_panes: raw.dormant_panes,
+            pinned_panes: raw.pinned_panes,
             server_start: raw.server_start,
             focus_mode,
             agents_oldest_first: raw.agents_oldest_first,
@@ -515,6 +533,7 @@ impl Config {
             dormant,
             dormant_windows,
             dormant_panes,
+            pinned_panes: self.pinned_panes.clone(),
             server_start: self.server_start,
             focus_mode: self.focus_mode,
             agents_oldest_first: self.agents_oldest_first,
@@ -645,12 +664,18 @@ impl Config {
 
         let windows_before = self.dormant_windows.clone();
         let panes_before = self.dormant_panes.clone();
+        let pins_before = self.pinned_panes.clone();
         for w in &mut self.dormant_windows {
             if let Some(new_name) = renames.get(&w.session) {
                 w.session = new_name.clone();
             }
         }
         for p in &mut self.dormant_panes {
+            if let Some(new_name) = renames.get(&p.session) {
+                p.session = new_name.clone();
+            }
+        }
+        for p in &mut self.pinned_panes {
             if let Some(new_name) = renames.get(&p.session) {
                 p.session = new_name.clone();
             }
@@ -678,22 +703,8 @@ impl Config {
 
         let mut new_dormant_panes: Vec<DormantPane> = Vec::new();
         for p in &self.dormant_panes {
-            let at_spot = live_panes
-                .iter()
-                .find(|(s, w, pi, _)| s == &p.session && *w == p.window && *pi == p.pane);
-            let found = if same_server {
-                match at_spot {
-                    Some((_, _, _, id)) if id == &p.id => Some((&p.session, p.window, p.pane, &p.id)),
-                    _ => live_panes
-                        .iter()
-                        .find(|(_, _, _, id)| id == &p.id)
-                        .map(|(s, w, pi, id)| (s, *w, *pi, id)),
-                }
-            } else {
-                at_spot.map(|(s, w, pi, id)| (s, *w, *pi, id))
-            };
-            if let Some((session, window, pane, id)) = found {
-                let entry = DormantPane { session: session.clone(), window, pane, id: id.clone(), since: p.since };
+            if let Some((session, window, pane, id)) = relocate_pane(live_panes, same_server, &p.session, p.window, p.pane, &p.id) {
+                let entry = DormantPane { session, window, pane, id, since: p.since };
                 if !new_dormant_panes.contains(&entry) {
                     new_dormant_panes.push(entry);
                 }
@@ -701,12 +712,47 @@ impl Config {
         }
         self.dormant_panes = new_dormant_panes;
 
+        let mut new_pinned_panes: Vec<PinnedPane> = Vec::new();
+        for p in &self.pinned_panes {
+            if let Some((session, window, pane, id)) = relocate_pane(live_panes, same_server, &p.session, p.window, p.pane, &p.id) {
+                let entry = PinnedPane { session, window, pane, id };
+                if !new_pinned_panes.contains(&entry) {
+                    new_pinned_panes.push(entry);
+                }
+            }
+        }
+        self.pinned_panes = new_pinned_panes;
+
         let server_start_changed = self.server_start != server_start;
         self.server_start = server_start;
-        let dormant_changed = self.dormant_windows != windows_before || self.dormant_panes != panes_before;
+        let dormant_changed = self.dormant_windows != windows_before || self.dormant_panes != panes_before
+            || self.pinned_panes != pins_before;
 
         before != after || !renames.is_empty() || ids_changed || dormant_changed || server_start_changed
     }
+}
+
+/// Where a stored pane entry lives now: on the same server it follows its id
+/// (falling back to nothing if the id is gone); across a restart ids are
+/// reissued, so it stays only if some live pane occupies the same location.
+fn relocate_pane(
+    live_panes: &[(String, u32, u32, String)],
+    same_server: bool,
+    session: &str,
+    window: u32,
+    pane: u32,
+    id: &str,
+) -> Option<(String, u32, u32, String)> {
+    let at_spot = live_panes.iter().find(|(s, w, pi, _)| s == session && *w == window && *pi == pane);
+    let found = if same_server {
+        match at_spot {
+            Some((_, _, _, live_id)) if live_id == id => at_spot,
+            _ => live_panes.iter().find(|(_, _, _, live_id)| live_id == id),
+        }
+    } else {
+        at_spot
+    };
+    found.cloned()
 }
 
 fn dedup_preserving_order(v: &mut Vec<String>) {
@@ -1448,6 +1494,31 @@ inbox = true
 
     fn dp(session: &str, window: u32, pane: u32, id: &str) -> DormantPane {
         DormantPane { session: session.into(), window, pane, id: id.into(), since: 0 }
+    }
+
+    fn pp(session: &str, window: u32, pane: u32, id: &str) -> PinnedPane {
+        PinnedPane { session: session.into(), window, pane, id: id.into() }
+    }
+
+    #[test]
+    fn pinned_panes_absent_key_loads_empty() {
+        let cfg = load_toml("pins-absent", "config_version = 6\n");
+        assert!(cfg.pinned_panes.is_empty());
+    }
+
+    #[test]
+    fn reconcile_relocates_pinned_pane_across_restart() {
+        let mut cfg = Config { pinned_panes: vec![pp("a", 1, 0, "%5")], server_start: 100, ..Default::default() };
+        let changed = cfg.reconcile(&live_ids(&["a"]), &[], &live_panes(&[("a", 1, 0, "%9")]), 200);
+        assert!(changed);
+        assert_eq!(cfg.pinned_panes, vec![pp("a", 1, 0, "%9")]);
+    }
+
+    #[test]
+    fn reconcile_drops_pinned_pane_that_no_longer_exists() {
+        let mut cfg = Config { pinned_panes: vec![pp("a", 1, 3, "%5")], server_start: 100, ..Default::default() };
+        cfg.reconcile(&live_ids(&["a"]), &[], &live_panes(&[("a", 1, 0, "%9")]), 200);
+        assert!(cfg.pinned_panes.is_empty());
     }
 
     #[test]

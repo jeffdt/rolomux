@@ -7,39 +7,51 @@ use super::{move_index_with_edge_wrap, Action, AgentRow, AgentState, Mode, Picke
 use crate::store::AgentLayout;
 
 impl PickerState {
-    /// Agent panes the tree would show (focus mode hides dormant sessions and
-    /// windows here too), live agents before dormant ones, each sorted by the
-    /// layout's sections (none when flat), then by time in state (newest first unless `agents_oldest_first`); panes with no
-    /// known start time keep tree order after those that have one.
+    /// Pinned agents first, in pin order, then the agent panes the tree would
+    /// show (focus mode hides dormant sessions and windows here too), live
+    /// before stale before dormant, each sorted by the layout's sections (none
+    /// when flat), then by time in state (newest first unless
+    /// `agents_oldest_first`); panes with no known start time keep tree order
+    /// after those that have one. Pinned agents are listed even where focus
+    /// mode or `agents_hide_working` would hide them.
     pub fn agent_rows(&self) -> Vec<AgentRow> {
-        let mut rows: Vec<AgentRow> = self
-            .ordered()
-            .into_iter()
+        let listed = self.ordered();
+        let unlisted = self.all.iter().filter(|s| !listed.iter().any(|l| l.name == s.name));
+        let mut rows: Vec<AgentRow> = listed
+            .iter()
+            .copied()
+            .chain(unlisted)
             .flat_map(|sess| {
-                sess.windows.iter().filter(|win| self.window_visible(&sess.name, win.index, win.active && self.current_session.as_deref() == Some(sess.name.as_str()))).flat_map(move |win| {
-                    self.window_agents(win).iter().filter(|p| !self.focus_mode() || !self.is_pane_dormant(&p.pane_id)).map(move |p| {
-                        let dormant = self.is_agent_dormant(&sess.name, win, p);
-                        AgentRow {
-                        session: sess.name.clone(),
-                        window_index: win.index,
-                        window_name: if p.title.is_empty() { win.name.clone() } else { p.title.clone() },
-                        pane_id: p.pane_id.clone(),
-                        path: p.path.clone(),
-                        state: p.state,
-                        background: p.background,
-                        since: p.since,
-                        note: p.note.clone(),
-                        dormant,
-                        stale: !dormant && self.is_stale(p),
-                        here: win.active && self.current_session.as_deref() == Some(sess.name.as_str()),
+                let here = |win: &super::Window| win.active && self.current_session.as_deref() == Some(sess.name.as_str());
+                sess.windows.iter().flat_map(move |win| {
+                    self.window_agents(win).iter().filter_map(move |p| {
+                        let pinned = self.is_pane_pinned(&p.pane_id);
+                        let visible = self.session_visible(&sess.name)
+                            && self.window_visible(&sess.name, win.index, here(win))
+                            && (!self.focus_mode() || !self.is_pane_dormant(&p.pane_id));
+                        if !pinned && (!visible || (self.agents_hide_working && p.state == AgentState::Working)) {
+                            return None;
                         }
+                        let dormant = !pinned && self.is_agent_dormant(&sess.name, win, p);
+                        Some(AgentRow {
+                            session: sess.name.clone(),
+                            window_index: win.index,
+                            window_name: if p.title.is_empty() { win.name.clone() } else { p.title.clone() },
+                            pane_id: p.pane_id.clone(),
+                            path: p.path.clone(),
+                            state: p.state,
+                            background: p.background,
+                            since: p.since,
+                            note: p.note.clone(),
+                            dormant,
+                            stale: !pinned && !dormant && self.is_stale(p),
+                            pinned,
+                            here: here(win),
+                        })
                     })
                 })
             })
             .collect();
-        if self.agents_hide_working {
-            rows.retain(|r| r.state != AgentState::Working);
-        }
         let sign = if self.agents_oldest_first { 1 } else { -1 };
         let layout = self.agents_layout;
         let section = |r: &AgentRow| match layout {
@@ -47,8 +59,9 @@ impl PickerState {
             AgentLayout::Attention => Some((r.state == AgentState::Working) as u8),
             AgentLayout::Flat => None,
         };
-        let tier = |r: &AgentRow| if r.dormant { 2 } else { r.stale as u8 };
-        rows.sort_by_key(|r| (tier(r), if r.stale { None } else { section(r) }, r.since == 0, sign * r.since));
+        let tier = |r: &AgentRow| if r.pinned { 0 } else if r.dormant { 3 } else { 1 + r.stale as u8 };
+        let pin_position = |r: &AgentRow| self.pinned_panes.iter().position(|id| *id == r.pane_id);
+        rows.sort_by_key(|r| (tier(r), pin_position(r), if r.stale { None } else { section(r) }, r.since == 0, sign * r.since));
         rows
     }
 
@@ -69,13 +82,25 @@ impl PickerState {
     pub fn toggle_agent_dormant(&mut self) {
         let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };
         let id = row.pane_id;
-        if row.dormant && !self.is_pane_dormant(&id) {
+        if row.pinned || (row.dormant && !self.is_pane_dormant(&id)) {
             return;
         }
         self.keep_agent_selected(|st| {
             if st.dormant_panes.remove(&id).is_none() {
                 st.dormant_panes.insert(id.clone(), row.since);
             }
+        });
+        self.dirty = true;
+    }
+
+    /// Pins the selected agent to the top of the view, or unpins it, keeping it selected.
+    pub fn toggle_agent_pin(&mut self) {
+        let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };
+        self.keep_agent_selected(|st| match st.pinned_panes.iter().position(|id| *id == row.pane_id) {
+            Some(i) => {
+                st.pinned_panes.remove(i);
+            }
+            None => st.pinned_panes.push(row.pane_id.clone()),
         });
         self.dirty = true;
     }
@@ -250,6 +275,111 @@ mod tests {
         let mut st = stale_state(vec![since("%1", AgentState::Done, 1)]);
         st.toggle_focus_mode();
         assert!(st.agent_rows()[0].stale);
+    }
+
+    fn select(st: &mut PickerState, id: &str) {
+        st.agent_cursor = st.agent_rows().iter().position(|r| r.pane_id == id).unwrap();
+    }
+
+    fn pin(st: &mut PickerState, id: &str) {
+        select(st, id);
+        st.toggle_agent_pin();
+    }
+
+    fn row_ids(st: &PickerState) -> Vec<String> {
+        st.agent_rows().into_iter().map(|r| r.pane_id).collect()
+    }
+
+    #[test]
+    fn pin_moves_agent_to_top_and_keeps_selection() {
+        let mut st = mixed();
+        pin(&mut st, "%4");
+        assert_eq!(row_ids(&st)[0], "%4");
+        assert_eq!(st.agent_cursor, 0);
+        assert!(st.agent_rows()[0].pinned && st.dirty);
+        st.toggle_agent_pin();
+        assert_eq!(row_ids(&st), ["%2", "%3", "%4", "%1"]);
+        assert_eq!(st.agent_rows()[st.agent_cursor].pane_id, "%4");
+    }
+
+    #[test]
+    fn pins_keep_pin_order() {
+        let mut st = mixed();
+        pin(&mut st, "%4");
+        pin(&mut st, "%1");
+        assert_eq!(&row_ids(&st)[..2], ["%4", "%1"]);
+    }
+
+    #[test]
+    fn pinned_agent_shows_in_focus_mode_even_when_dormant_or_parked() {
+        let mut st = mixed();
+        pin(&mut st, "%2");
+        pin(&mut st, "%3");
+        st.dormant.insert("a".into());
+        st.dormant_panes.insert("%3".into(), 0);
+        st.toggle_focus_mode();
+        let rows = st.agent_rows();
+        assert_eq!(rows.iter().map(|r| r.pane_id.as_str()).collect::<Vec<_>>(), ["%2", "%3", "%4"]);
+        assert!(rows.iter().all(|r| !r.dormant));
+    }
+
+    #[test]
+    fn pinned_working_agent_survives_hide_working() {
+        let mut st = mixed();
+        pin(&mut st, "%1");
+        st.toggle_agent_hide_working();
+        assert_eq!(row_ids(&st)[0], "%1");
+        st.toggle_agent_pin();
+        assert!(!row_ids(&st).contains(&"%1".to_string()));
+    }
+
+    #[test]
+    fn pinned_old_agent_is_not_stale() {
+        let mut st = stale_state(vec![since("%1", AgentState::Done, 1)]);
+        pin(&mut st, "%1");
+        assert!(!st.agent_rows()[0].stale);
+    }
+
+    #[test]
+    fn pinned_agent_cannot_be_parked() {
+        let mut st = mixed();
+        pin(&mut st, "%2");
+        st.toggle_agent_dormant();
+        assert!(st.dormant_panes.is_empty());
+    }
+
+    #[test]
+    fn pins_survive_state_change() {
+        let mut st = two_sessions(vec![at_since(100)("%1", AgentState::Waiting)], vec![]);
+        pin(&mut st, "%1");
+        st.refresh_agents([("@1".to_string(), vec![at_since(200)("%1", AgentState::Done)])].into_iter().collect());
+        assert!(st.is_pane_pinned("%1"));
+    }
+
+    #[test]
+    fn pinned_hidden_blocked_not_counted() {
+        let mut st = mixed();
+        st.dormant.insert("a".into());
+        st.toggle_focus_mode();
+        assert_eq!(st.hidden_blocked_count(), 1);
+        st.pinned_panes.push("%2".into());
+        assert_eq!(st.hidden_blocked_count(), 0);
+    }
+
+    #[test]
+    fn pinned_panes_round_trip_through_config() {
+        let mut st = two_sessions(vec![pane("%1", AgentState::Done)], vec![pane("%2", AgentState::Done)]);
+        pin(&mut st, "%2");
+        pin(&mut st, "%1");
+        let mut cfg = Config::default();
+        st.apply_to_config(&mut cfg);
+        assert_eq!(cfg.pinned_panes.iter().map(|p| (p.session.as_str(), p.window, p.id.as_str())).collect::<Vec<_>>(), [("b", 0, "%2"), ("a", 3, "%1")]);
+        let again = PickerState::build(st.all.clone(), &cfg);
+        assert!(again.is_pane_pinned("%1") && again.is_pane_pinned("%2"));
+        let offline = PickerState::build(st.all.clone(), &cfg);
+        let mut cfg2 = cfg.clone();
+        offline.apply_to_config(&mut cfg2);
+        assert_eq!(cfg2.pinned_panes, cfg.pinned_panes);
     }
 
     #[test]
