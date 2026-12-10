@@ -47,7 +47,12 @@ pub mod note;
 
 use crate::store::{AgentLayout, Config};
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// Current unix time in seconds, 0 if the clock is before the epoch.
+fn now_unix() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
 
 pub struct PickerState {
     all: Vec<Session>,
@@ -140,6 +145,8 @@ pub struct PickerState {
     pub agent_auto_refresh: bool,
     /// Hours of inactivity before blocked and done agents move to the STALE section; 0 is off.
     pub stale_after_hours: u32,
+    /// Current unix time, refreshed whenever agents are gathered; staleness is measured against it.
+    pub now: i64,
     pub always_show_shortcuts: bool,
     pub caret_style: CaretStyle,
     pub caret_blink: bool,
@@ -239,6 +246,7 @@ impl PickerState {
             agent_badges: config.agent_badges,
             agent_auto_refresh: config.agent_auto_refresh,
             stale_after_hours: config.stale_after_hours,
+            now: now_unix(),
             always_show_shortcuts: config.always_show_shortcuts,
             caret_style: config.caret_style,
             caret_blink: config.caret_blink,
@@ -621,6 +629,7 @@ impl PickerState {
     /// park whose agent has changed state since it was parked.
     pub fn set_agents(&mut self, agents: HashMap<String, Vec<AgentPane>>) {
         self.agents = agents;
+        self.now = now_unix();
         let live: HashMap<&str, i64> = self.agents.values().flatten().map(|a| (a.pane_id.as_str(), a.since)).collect();
         let before = self.dormant_panes.len();
         self.dormant_panes.retain(|id, since| live.get(id.as_str()).is_none_or(|s| s == since));

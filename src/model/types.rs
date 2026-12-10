@@ -286,6 +286,8 @@ pub struct AgentRow {
     pub note: String,
     /// The session, window, or the agent pane itself is dormant, so the row renders dimmed.
     pub dormant: bool,
+    /// Not working and idle past `stale_after_hours`, so the row sorts into the STALE section.
+    pub stale: bool,
     /// The window the popup was opened from, marked like the tree's attached dot.
     pub here: bool,
 }

@@ -17,7 +17,9 @@ impl PickerState {
             .into_iter()
             .flat_map(|sess| {
                 sess.windows.iter().filter(|win| self.window_visible(&sess.name, win.index, win.active && self.current_session.as_deref() == Some(sess.name.as_str()))).flat_map(move |win| {
-                    self.window_agents(win).iter().filter(|p| !self.focus_mode() || !self.is_pane_dormant(&p.pane_id)).map(move |p| AgentRow {
+                    self.window_agents(win).iter().filter(|p| !self.focus_mode() || !self.is_pane_dormant(&p.pane_id)).map(move |p| {
+                        let dormant = self.is_agent_dormant(&sess.name, win, p);
+                        AgentRow {
                         session: sess.name.clone(),
                         window_index: win.index,
                         window_name: if p.title.is_empty() { win.name.clone() } else { p.title.clone() },
@@ -27,8 +29,10 @@ impl PickerState {
                         background: p.background,
                         since: p.since,
                         note: p.note.clone(),
-                        dormant: self.is_agent_dormant(&sess.name, win, p),
+                        dormant,
+                        stale: !dormant && self.is_stale(p),
                         here: win.active && self.current_session.as_deref() == Some(sess.name.as_str()),
+                        }
                     })
                 })
             })
@@ -43,13 +47,22 @@ impl PickerState {
             AgentLayout::Attention => Some((r.state == AgentState::Working) as u8),
             AgentLayout::Flat => None,
         };
-        rows.sort_by_key(|r| (r.dormant, section(r), r.since == 0, sign * r.since));
+        let tier = |r: &AgentRow| if r.dormant { 2 } else { r.stale as u8 };
+        rows.sort_by_key(|r| (tier(r), if r.stale { None } else { section(r) }, r.since == 0, sign * r.since));
         rows
     }
 
     /// Whether a live working agent is on screen, so the event loop keeps redrawing its spinner.
     pub fn agent_spinning(&self) -> bool {
         self.mode == Mode::Agents && self.agent_rows().iter().any(|r| r.state == AgentState::Working && !r.dormant)
+    }
+
+    /// Whether `pane` is idle (not working) for longer than `stale_after_hours`.
+    fn is_stale(&self, pane: &super::AgentPane) -> bool {
+        self.stale_after_hours > 0
+            && pane.state != AgentState::Working
+            && pane.since > 0
+            && self.now - pane.since > self.stale_after_hours as i64 * 3600
     }
 
     /// Parks the selected agent, or brings it back if already parked, keeping it selected.
@@ -199,6 +212,52 @@ mod tests {
         let st = two_sessions(vec![titled], vec![pane("%2", AgentState::Waiting)]);
         let names: Vec<_> = st.agent_rows().into_iter().map(|r| (r.session, r.window_name)).collect();
         assert!(names.contains(&("a".into(), "fix-login".into())) && names.contains(&("b".into(), "wb".into())));
+    }
+
+    fn stale_state(agents: Vec<AgentPane>) -> PickerState {
+        let mut st = two_sessions(agents, vec![]);
+        st.stale_after_hours = 3;
+        st.now = 100_000;
+        st
+    }
+
+    fn since(id: &str, state: AgentState, since: i64) -> AgentPane {
+        AgentPane { since, ..pane(id, state) }
+    }
+
+    #[test]
+    fn done_agent_past_threshold_is_stale_and_sorts_after_live() {
+        let st = stale_state(vec![since("%1", AgentState::Done, 100_000 - 4 * 3600), since("%2", AgentState::Waiting, 100_000 - 60)]);
+        let rows = st.agent_rows();
+        assert_eq!(rows.iter().map(|r| (r.pane_id.as_str(), r.stale)).collect::<Vec<_>>(), [("%2", false), ("%1", true)]);
+    }
+
+    #[test]
+    fn working_and_unknown_since_are_never_stale() {
+        let st = stale_state(vec![since("%1", AgentState::Working, 1), since("%2", AgentState::Done, 0)]);
+        assert!(st.agent_rows().iter().all(|r| !r.stale));
+    }
+
+    #[test]
+    fn stale_off_by_default() {
+        let mut st = stale_state(vec![since("%1", AgentState::Done, 1)]);
+        st.stale_after_hours = 0;
+        assert!(!st.agent_rows()[0].stale);
+    }
+
+    #[test]
+    fn stale_agents_survive_focus_mode() {
+        let mut st = stale_state(vec![since("%1", AgentState::Done, 1)]);
+        st.toggle_focus_mode();
+        assert!(st.agent_rows()[0].stale);
+    }
+
+    #[test]
+    fn dormant_beats_stale() {
+        let mut st = stale_state(vec![since("%1", AgentState::Done, 1), since("%2", AgentState::Done, 2)]);
+        st.dormant_panes.insert("%1".into(), 1);
+        let rows = st.agent_rows();
+        assert_eq!(rows.iter().map(|r| (r.pane_id.as_str(), r.stale, r.dormant)).collect::<Vec<_>>(), [("%2", true, false), ("%1", false, true)]);
     }
 
     #[test]

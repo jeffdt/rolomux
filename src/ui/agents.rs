@@ -18,6 +18,7 @@ const PATH_GAP: &str = "   ";
 enum Section {
     State(AgentState),
     NeedsAttention,
+    Stale,
     Dormant,
 }
 
@@ -25,6 +26,7 @@ impl Section {
     fn of(row: &AgentRow, layout: AgentLayout) -> Option<Self> {
         match layout {
             _ if row.dormant => (layout != AgentLayout::Flat).then_some(Self::Dormant),
+            _ if row.stale => Some(Self::Stale),
             AgentLayout::States => Some(Self::State(row.state)),
             AgentLayout::Attention if row.state == AgentState::Working => Some(Self::State(AgentState::Working)),
             AgentLayout::Attention => Some(Self::NeedsAttention),
@@ -38,6 +40,7 @@ impl Section {
             Self::State(AgentState::Done) => "DONE",
             Self::State(AgentState::Working) => "WORKING",
             Self::NeedsAttention => "NEEDS ATTENTION",
+            Self::Stale => "STALE",
             Self::Dormant => "DORMANT",
         }
     }
@@ -47,7 +50,7 @@ impl Section {
             Self::State(state) => agent_color(state),
             // Neither blocked red nor done yellow, since it holds both.
             Self::NeedsAttention => Color::Magenta,
-            Self::Dormant => Color::DarkGray,
+            Self::Stale | Self::Dormant => Color::DarkGray,
         }
     }
 }
@@ -132,7 +135,7 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     let path = truncate_end(&tilde_home(&row.path, home), path_room);
     let (path, age) = if age_cell == 0 { (path, String::new()) } else { (format!("{path:<path_room$}"), format!("  {:>age_width$}", state_age(row))) };
     let dim = secondary(selected);
-    let session_style = if row.dormant { dormant_session(selected) } else if row.here { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { Style::default() };
+    let session_style = if row.dormant || row.stale { dormant_session(selected) } else if row.here { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { Style::default() };
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
     let working = row.state == AgentState::Working && !row.dormant;
@@ -661,6 +664,35 @@ mod tests {
             let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == symbol).unwrap();
             assert_eq!(buf[(x, y)].fg, Color::DarkGray, "{symbol}");
         }
+    }
+
+    fn with_stale(layout: AgentLayout) -> PickerState {
+        let mut st = state_with(vec![
+            ("alpha", vec![pane("%1", AgentState::Waiting, "/a")]),
+            ("beta", vec![AgentPane { since: 10_000 - 7_200, ..pane("%2", AgentState::Done, "/b") }]),
+        ]);
+        st.agents_layout = layout;
+        st.stale_after_hours = 1;
+        st.now = 10_000;
+        st
+    }
+
+    #[test]
+    fn stale_section_header_appears_in_every_layout() {
+        let _clock = crate::ui::tests::freeze_clock(10_000);
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let buf = render(&with_stale(layout), None);
+            assert!(row_with(&buf, "STALE") > row_with(&buf, "alpha"), "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn stale_row_glyph_keeps_its_state_color() {
+        let _clock = crate::ui::tests::freeze_clock(10_000);
+        let buf = render(&with_stale(AgentLayout::States), None);
+        let y = row_with(&buf, "STALE") + 1;
+        let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == AGENT_GLYPH).unwrap();
+        assert_eq!(buf[(x, y)].fg, Color::Yellow);
     }
 
     #[test]
