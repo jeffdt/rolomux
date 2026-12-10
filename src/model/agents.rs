@@ -376,7 +376,9 @@ mod tests {
         assert_eq!(cfg.pinned_panes.iter().map(|p| (p.session.as_str(), p.window, p.id.as_str())).collect::<Vec<_>>(), [("b", 0, "%2"), ("a", 3, "%1")]);
         let again = PickerState::build(st.all.clone(), &cfg);
         assert!(again.is_pane_pinned("%1") && again.is_pane_pinned("%2"));
-        let offline = PickerState::build(st.all.clone(), &cfg);
+        let mut offline = PickerState::build(st.all.clone(), &cfg);
+        offline.set_agents(Default::default());
+        assert!(offline.window_agents(&offline.all[0].windows[0]).is_empty());
         let mut cfg2 = cfg.clone();
         offline.apply_to_config(&mut cfg2);
         assert_eq!(cfg2.pinned_panes, cfg.pinned_panes);
