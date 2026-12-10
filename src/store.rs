@@ -34,9 +34,8 @@ use std::path::{Path, PathBuf};
 //
 // v6 -> v7: `default_mode` and `border_active_palette` retired (the launch
 // flags choose the start screen; border and group colors share
-// `active_palette`), dropped on next save. `start_focus_mode` retired too:
-// `always`/`never` is applied to `focus_mode` once, then it becomes
-// migration-input-only.
+// `active_palette`), dropped on next save. `start_focus_mode` retired too
+// and ignored: the saved `focus_mode` alone decides the opening state.
 pub const CONFIG_VERSION: u32 = 7;
 
 /// A single window-level dormant entry: `session`/`index` locate it the
@@ -241,8 +240,6 @@ struct RawSettings {
     #[serde(default)]
     session_metric: Option<String>,
     #[serde(default)]
-    start_focus_mode: Option<String>,
-    #[serde(default)]
     shortcut_color: Option<String>,
     #[serde(default)]
     always_show_shortcuts: Option<bool>,
@@ -426,14 +423,7 @@ impl Config {
             .map(CaretStyle::from_config_str)
             .unwrap_or_default();
         let caret_blink = raw.settings.caret_blink.unwrap_or(false);
-        let mut focus_mode = if raw.config_version < 4 { raw.hide_dormant } else { raw.focus_mode };
-        if raw.config_version < 7 {
-            match raw.settings.start_focus_mode.as_deref() {
-                Some("always") => focus_mode = true,
-                Some("never") => focus_mode = false,
-                _ => {}
-            }
-        }
+        let focus_mode = if raw.config_version < 4 { raw.hide_dormant } else { raw.focus_mode };
         let agents_layout = if raw.config_version < 6 {
             if raw.agents_flat { AgentLayout::Flat } else { AgentLayout::States }
         } else {
@@ -1846,26 +1836,8 @@ inbox = true
     }
 
     #[test]
-    fn v6_start_focus_mode_always_migrates_to_focus_mode_on() {
-        let cfg = load_toml("sfm-always", "config_version = 6\nfocus_mode = false\n\n[settings]\nstart_focus_mode = \"always\"\n");
-        assert!(cfg.focus_mode);
-    }
-
-    #[test]
-    fn v6_start_focus_mode_never_migrates_to_focus_mode_off() {
-        let cfg = load_toml("sfm-never", "config_version = 6\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"never\"\n");
-        assert!(!cfg.focus_mode);
-    }
-
-    #[test]
-    fn v6_start_focus_mode_remember_keeps_saved_focus_mode() {
-        let cfg = load_toml("sfm-remember", "config_version = 6\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"remember\"\n");
-        assert!(cfg.focus_mode);
-    }
-
-    #[test]
-    fn v7_file_ignores_stray_start_focus_mode() {
-        let cfg = load_toml("sfm-v7", "config_version = 7\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"never\"\n");
+    fn stray_start_focus_mode_is_ignored() {
+        let cfg = load_toml("sfm-stray", "config_version = 6\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"never\"\n");
         assert!(cfg.focus_mode);
     }
 
