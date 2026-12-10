@@ -67,7 +67,7 @@ impl PickerState {
             .iter()
             .flat_map(|s| s.windows.iter().map(move |w| (s, w)))
             .flat_map(|(s, w)| {
-                let hidden_window = !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, w.active);
+                let hidden_window = !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, w.active && self.current_session.as_deref() == Some(s.name.as_str()));
                 self.window_agents(w).iter().filter(move |a| hidden_window || self.is_pane_dormant(&a.pane_id))
             })
             .filter(|a| a.state == AgentState::Waiting)
@@ -612,6 +612,21 @@ mod tests {
         state.set_agents([("@1".to_string(), vec![pane("%1"), pane("%2")])].into_iter().collect());
         state.dormant_panes.insert("%1".into(), 0);
         assert_eq!(state.hidden_blocked_count(), 0);
+        state.toggle_focus_mode();
+        assert_eq!(state.hidden_blocked_count(), 1);
+    }
+
+    #[test]
+    fn hidden_blocked_count_counts_dormant_active_window_of_other_session() {
+        let mut sessions = vec![s("a", 30, 1), s("b", 30, 2)];
+        sessions[0].windows[0].active = true;
+        sessions[0].windows[0].id = "@1".into();
+        let mut state = PickerState::build(sessions, &Config { groups: vec![], ..Default::default() });
+        let pane = AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
+        state.set_agents([("@1".to_string(), vec![pane])].into_iter().collect());
+        let idx = state.all[0].windows[0].index;
+        state.dormant_windows.insert(("a".into(), idx));
+        state.current_session = Some("b".into());
         state.toggle_focus_mode();
         assert_eq!(state.hidden_blocked_count(), 1);
     }

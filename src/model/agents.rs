@@ -16,7 +16,7 @@ impl PickerState {
             .ordered()
             .into_iter()
             .flat_map(|sess| {
-                sess.windows.iter().filter(|win| self.window_visible(&sess.name, win.index, win.active)).flat_map(move |win| {
+                sess.windows.iter().filter(|win| self.window_visible(&sess.name, win.index, win.active && self.current_session.as_deref() == Some(sess.name.as_str()))).flat_map(move |win| {
                     self.window_agents(win).iter().filter(|p| !self.focus_mode() || !self.is_pane_dormant(&p.pane_id)).map(move |p| AgentRow {
                         session: sess.name.clone(),
                         window_index: win.index,
@@ -165,6 +165,25 @@ mod tests {
         let mut st = PickerState::build(vec![sa, sb], &cfg);
         st.set_agents([("@1".to_string(), a), ("@2".to_string(), b)].into_iter().collect());
         st
+    }
+
+    fn dormant_active_window_state(current: &str) -> PickerState {
+        let mut st = two_sessions(vec![pane("%1", AgentState::Waiting)], vec![]);
+        st.all.iter_mut().find(|s| s.name == "a").unwrap().windows[0].active = true;
+        st.dormant_windows.insert(("a".into(), 3));
+        st.current_session = Some(current.into());
+        st.toggle_focus_mode();
+        st
+    }
+
+    #[test]
+    fn focus_mode_hides_dormant_active_window_of_other_session() {
+        assert!(dormant_active_window_state("b").agent_rows().is_empty());
+    }
+
+    #[test]
+    fn focus_mode_keeps_dormant_window_you_opened_from() {
+        assert_eq!(dormant_active_window_state("a").agent_rows().len(), 1);
     }
 
     fn mixed() -> PickerState {
