@@ -134,7 +134,6 @@ pub struct PickerState {
     pub new_group_color_policy: ColorPolicy,
     pub static_color: String,
     pub active_palette: Vec<String>,
-    pub border_active_palette: Vec<String>,
     pub border_color: String,
     pub border_color_policy: ColorPolicy,
     pub shortcut_color: String,
@@ -233,7 +232,6 @@ impl PickerState {
             new_group_color_policy: config.new_group_color_policy,
             static_color: config.static_color.clone(),
             active_palette: config.active_palette.clone(),
-            border_active_palette: config.border_active_palette.clone(),
             border_color: config.border_color.clone(),
             border_color_policy: config.border_color_policy,
             shortcut_color: config.shortcut_color.clone(),
@@ -519,7 +517,6 @@ impl PickerState {
         config.new_group_color_policy = self.new_group_color_policy;
         config.static_color = self.static_color.clone();
         config.active_palette = self.active_palette.clone();
-        config.border_active_palette = self.border_active_palette.clone();
         config.border_color = self.border_color.clone();
         config.border_color_policy = self.border_color_policy;
         config.inbox_icon = self.inbox_icon.clone();

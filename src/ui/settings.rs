@@ -20,7 +20,6 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
     // Computed once: PaletteColor rows below index into this instead of
     // rebuilding the 16-entry palette Vec on every iteration.
     let palette_entries = state.settings_palette_rows();
-    let border_palette_entries = state.settings_border_palette_rows();
     let mut items: Vec<ListItem> = Vec::new();
     let mut selected_line: Option<usize> = None;
     for (i, row) in rows.iter().enumerate() {
@@ -100,18 +99,6 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
                 selected,
                 width,
             ),
-            SettingsRow::BorderPalette => settings_row_line(
-                *row,
-                &expandable_label("Border palette", state.border_palette_expanded()),
-                value(&active_count_label(state.border_active_palette.len())),
-                changed,
-                selected,
-                width,
-            ),
-            SettingsRow::BorderPaletteColor(idx) => {
-                let (name, active) = &border_palette_entries[*idx];
-                settings_checkbox_line(name, *active, selected)
-            }
             SettingsRow::ShortcutColor => settings_row_line(
                 *row,
                 &expandable_label("Shortcut highlight color", state.shortcut_color_expanded()),
@@ -136,7 +123,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::Palette => settings_row_line(
                 *row,
-                &expandable_label("Group palette", state.palette_expanded()),
+                &expandable_label("Palette", state.palette_expanded()),
                 value(&active_count_label(state.active_palette.len())),
                 changed,
                 selected,
@@ -175,11 +162,9 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             }
         };
         let dim_unused_palette = match row {
-            SettingsRow::BorderPalette | SettingsRow::BorderPaletteColor(_) => {
-                state.border_color_policy == ColorPolicy::Static
-            }
             SettingsRow::Palette | SettingsRow::PaletteColor(_) => {
-                state.new_group_color_policy == ColorPolicy::Static
+                state.border_color_policy == ColorPolicy::Static
+                    && state.new_group_color_policy == ColorPolicy::Static
             }
             _ => false,
         };
@@ -227,8 +212,8 @@ fn description_line(text: &str, key_color: Color) -> Line<'static> {
 }
 
 /// Dim a palette row (and its expanded swatch children) while the palette
-/// it belongs to has no effect: `BorderPalette` when Border color is Static,
-/// `Palette` when New group color is Static. Same `Modifier::DIM`-under-spans
+/// it belongs to has no effect: `Palette` when both Border color and New
+/// group color are Static. Same `Modifier::DIM`-under-spans
 /// technique as `ui::recede`, applied here instead of reusing that function
 /// since its doc is specific to group-altitude fade, a different concept.
 fn dim_when(item: ListItem<'static>, dim: bool) -> ListItem<'static> {
@@ -513,17 +498,17 @@ mod tests {
     }
 
     #[test]
-    fn draw_settings_shows_border_palette_row_with_active_count() {
+    fn draw_settings_shows_palette_row_with_active_count() {
         let line = settings_row_line(
-            SettingsRow::BorderPalette,
-            &expandable_label("Border palette", false),
+            SettingsRow::Palette,
+            &expandable_label("Palette", false),
             vec![Span::raw(active_count_label(6))],
             false,
             false,
             60,
         );
         let text = rendered(&line);
-        assert!(text.contains("\u{25b8} Border palette"));
+        assert!(text.contains("\u{25b8} Palette"));
         assert!(text.ends_with("6 active"));
     }
 }

@@ -4029,7 +4029,7 @@ mod tests {
         assert!(text.contains("On"));
         assert!(text.contains("New group color"));
         assert!(text.contains("Rotate"));
-        assert!(text.contains("Group palette"));
+        assert!(text.contains("Palette"));
         assert!(text.contains("active"));
         assert!(text.contains("Esc"));
     }
@@ -4178,7 +4178,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_shortcut_color_shows_radio_glyphs() {
         let mut st = settings_view();
-        st.settings_move_cursor(10); // ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right();
         let text = render_to_string(&st);
         assert!(text.contains("●"));
@@ -4188,7 +4188,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_palette_shows_swatches_and_checkboxes() {
         let mut st = settings_view();
-        st.settings_move_cursor(9); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4204,7 +4204,7 @@ mod tests {
     #[test]
     fn draw_settings_shows_static_color_value_when_policy_is_static() {
         let mut st = settings_view();
-        st.settings_move_cursor(8); // ColorPolicy row
+        st.settings_move_cursor(7); // ColorPolicy row
         st.settings_step_right(); // Rotate -> Random
         st.settings_step_right(); // Random -> Static
         st.static_color = "magenta".to_string();
@@ -4279,22 +4279,22 @@ mod tests {
 
     #[test]
     fn draw_settings_row_eleven_shows_the_alt_glyph_jump_label() {
-        // Shortcut highlight color (row 11) sits below the fold at the default 80x20
-        // size; needs a taller viewport to render.
+        // Inbox icon (row 11) sits below the fold at the default 80x20 size;
+        // needs a taller viewport to render.
         let text = render_to_string_sized(&settings_view(), 80, 26);
         let row = text
             .lines()
-            .find(|line| line.contains("Shortcut highlight color"))
-            .expect("Shortcut highlight color row (jump number 11) is rendered");
+            .find(|line| line.contains("Inbox icon"))
+            .expect("Inbox icon row (jump number 11) is rendered");
         // Strip margin and frame border to check the actual content.
         let content = row.chars().skip(3).collect::<String>();
-        assert!(content.starts_with("│⌥1"), "row 11 (Shortcut highlight color) shows the Alt+1 jump label: {row:?}");
+        assert!(content.starts_with("│⌥1"), "row 11 (Inbox icon) shows the Alt+1 jump label: {row:?}");
     }
 
     #[test]
     fn draw_settings_child_color_option_rows_are_unchanged_by_jump_numbering() {
         let mut st = settings_view();
-        st.settings_move_cursor(10); // ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4312,7 +4312,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_color_options() {
         let mut st = settings_view();
-        st.settings_move_cursor(10); // ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4327,7 +4327,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_palette_rows() {
         let mut st = settings_view();
-        st.settings_move_cursor(9); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4357,44 +4357,30 @@ mod tests {
         assert!(content.starts_with("│"), "ColorPolicy row should continue the gutter bar: {row:?}");
     }
 
-    #[test]
-    fn draw_settings_border_palette_row_is_dimmed_when_border_color_is_static() {
-        let st = settings_view(); // border_color_policy defaults to Static
-        let backend = TestBackend::new(80, 31);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &st)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Border palette");
-        for x in card_interior(&buf) {
-            assert!(
-                buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Border palette row should dim while Border color is Static"
-            );
-        }
-    }
-
-    #[test]
-    fn draw_settings_border_palette_row_is_not_dimmed_once_border_color_leaves_static() {
+    fn palette_row_is_dimmed(border: ColorPolicy, group: ColorPolicy) -> bool {
         let mut st = settings_view();
-        st.settings_move_cursor(6); // BorderColorPolicy, defaults to Static
-        st.settings_step_right(); // Static -> Rotate
+        st.border_color_policy = border;
+        st.new_group_color_policy = group;
         let backend = TestBackend::new(80, 31);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();
         let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Border palette");
-        for x in card_interior(&buf) {
-            assert!(
-                !buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Border palette row should not dim once Border color leaves Static"
-            );
-        }
+        let y = row_of(&buf, "Palette");
+        card_interior(&buf).all(|x| buf[(x, y)].style().add_modifier.contains(Modifier::DIM))
     }
 
     #[test]
-    fn draw_settings_expanded_border_palette_child_rows_dim_too_when_border_color_is_static() {
-        let mut st = settings_view(); // border_color_policy defaults to Static
-        st.settings_jump(8); // BorderPalette, expands to first active swatch
+    fn draw_settings_palette_dims_only_when_both_color_policies_are_static() {
+        assert!(palette_row_is_dimmed(ColorPolicy::Static, ColorPolicy::Static));
+        assert!(!palette_row_is_dimmed(ColorPolicy::Static, ColorPolicy::Rotate));
+        assert!(!palette_row_is_dimmed(ColorPolicy::Rotate, ColorPolicy::Static));
+    }
+
+    #[test]
+    fn draw_settings_expanded_palette_child_rows_dim_too_when_both_color_policies_are_static() {
+        let mut st = settings_view();
+        st.new_group_color_policy = ColorPolicy::Static;
+        st.settings_jump(9); // Palette, expands to first active swatch
         let backend = TestBackend::new(80, 31);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();
@@ -4403,42 +4389,7 @@ mod tests {
         for x in card_interior(&buf) {
             assert!(
                 buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "expanded Border palette child row should dim too"
-            );
-        }
-    }
-
-    #[test]
-    fn draw_settings_group_palette_row_is_not_dimmed_when_new_group_color_is_rotate() {
-        let st = settings_view(); // new_group_color_policy defaults to Rotate
-        let backend = TestBackend::new(80, 31);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &st)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Group palette");
-        for x in card_interior(&buf) {
-            assert!(
-                !buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Group palette row should not dim while New group color is Rotate"
-            );
-        }
-    }
-
-    #[test]
-    fn draw_settings_group_palette_row_dims_once_new_group_color_becomes_static() {
-        let mut st = settings_view();
-        st.settings_move_cursor(8); // ColorPolicy
-        st.settings_step_right();
-        st.settings_step_right(); // Rotate -> Random -> Static
-        let backend = TestBackend::new(80, 31);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &st)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Group palette");
-        for x in card_interior(&buf) {
-            assert!(
-                buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Group palette row should dim once New group color is Static"
+                "expanded Palette child row should dim too"
             );
         }
     }
