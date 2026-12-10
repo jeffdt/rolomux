@@ -31,6 +31,12 @@ use std::path::{Path, PathBuf};
 // v5 -> v6: the `agents_flat` bool becomes the three-way `agents_layout`
 // (`true` maps to `flat`, anything else to the default `states`).
 // `agents_flat` becomes migration-input-only.
+//
+// v6 -> v7: `default_mode` and `border_active_palette` retired (the launch
+// flags choose the start screen; border and group colors share
+// `active_palette`), dropped on next save. `start_focus_mode` retired too:
+// `always`/`never` is applied to `focus_mode` once, then it becomes
+// migration-input-only.
 pub const CONFIG_VERSION: u32 = 7;
 
 /// A single window-level dormant entry: `session`/`index` locate it the
