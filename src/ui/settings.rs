@@ -70,14 +70,6 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
                 selected,
                 width,
             ),
-            SettingsRow::StartFocusMode => settings_row_line(
-                *row,
-                "Start in focus mode",
-                value(start_focus_mode_label(state.start_focus_mode)),
-                changed,
-                selected,
-                width,
-            ),
             SettingsRow::ShortcutVisibility => settings_row_line(
                 *row,
                 "Show shortcuts",
@@ -405,14 +397,6 @@ fn clear_dormant_on_attach_label(clear_dormant_on_attach: bool) -> &'static str 
     if clear_dormant_on_attach { "On" } else { "Off" }
 }
 
-fn start_focus_mode_label(m: StartFocusMode) -> &'static str {
-    match m {
-        StartFocusMode::Remember => "Remember",
-        StartFocusMode::Always => "Always",
-        StartFocusMode::Never => "Never",
-    }
-}
-
 fn color_policy_label(p: ColorPolicy) -> &'static str {
     match p {
         ColorPolicy::Rotate => "Rotate",
@@ -441,13 +425,6 @@ mod tests {
         let mut items: Vec<ListItem> = Vec::new();
         push_settings_section_header(&mut items, "BEHAVIOR", Color::Blue, 40);
         assert_eq!(items.len(), 1, "no blank spacer should precede the very first header");
-    }
-
-    #[test]
-    fn start_focus_mode_label_covers_all_three_states() {
-        assert_eq!(start_focus_mode_label(StartFocusMode::Remember), "Remember");
-        assert_eq!(start_focus_mode_label(StartFocusMode::Always), "Always");
-        assert_eq!(start_focus_mode_label(StartFocusMode::Never), "Never");
     }
 
     #[test]

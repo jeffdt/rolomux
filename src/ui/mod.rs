@@ -1,6 +1,6 @@
 use crate::model::{
     AgentState, ColorPolicy, CreateStage, Group, Mode, PickerState, Row,
-    Session, SessionMetric, SettingsRow, StartFocusMode, SwapDirection, Window, ALL_NAMED_COLORS,
+    Session, SessionMetric, SettingsRow, SwapDirection, Window, ALL_NAMED_COLORS,
 };
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -4178,7 +4178,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_shortcut_color_shows_radio_glyphs() {
         let mut st = settings_view();
-        st.settings_move_cursor(11); // ShortcutColor
+        st.settings_move_cursor(10); // ShortcutColor
         st.settings_step_right();
         let text = render_to_string(&st);
         assert!(text.contains("●"));
@@ -4188,7 +4188,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_palette_shows_swatches_and_checkboxes() {
         let mut st = settings_view();
-        st.settings_move_cursor(10); // Palette
+        st.settings_move_cursor(9); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4204,7 +4204,7 @@ mod tests {
     #[test]
     fn draw_settings_shows_static_color_value_when_policy_is_static() {
         let mut st = settings_view();
-        st.settings_move_cursor(9); // ColorPolicy row
+        st.settings_move_cursor(8); // ColorPolicy row
         st.settings_step_right(); // Rotate -> Random
         st.settings_step_right(); // Random -> Static
         st.static_color = "magenta".to_string();
@@ -4279,22 +4279,22 @@ mod tests {
 
     #[test]
     fn draw_settings_row_eleven_shows_the_alt_glyph_jump_label() {
-        // Group palette (row 11) sits below the fold at the default 80x20
+        // Shortcut highlight color (row 11) sits below the fold at the default 80x20
         // size; needs a taller viewport to render.
         let text = render_to_string_sized(&settings_view(), 80, 26);
         let row = text
             .lines()
-            .find(|line| line.contains("Group palette"))
-            .expect("Group palette row (jump number 11) is rendered");
+            .find(|line| line.contains("Shortcut highlight color"))
+            .expect("Shortcut highlight color row (jump number 11) is rendered");
         // Strip margin and frame border to check the actual content.
         let content = row.chars().skip(3).collect::<String>();
-        assert!(content.starts_with("│⌥1"), "row 11 (Group palette) shows the Alt+1 jump label: {row:?}");
+        assert!(content.starts_with("│⌥1"), "row 11 (Shortcut highlight color) shows the Alt+1 jump label: {row:?}");
     }
 
     #[test]
     fn draw_settings_child_color_option_rows_are_unchanged_by_jump_numbering() {
         let mut st = settings_view();
-        st.settings_move_cursor(11); // ShortcutColor
+        st.settings_move_cursor(10); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4312,7 +4312,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_color_options() {
         let mut st = settings_view();
-        st.settings_move_cursor(11); // ShortcutColor
+        st.settings_move_cursor(10); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4327,7 +4327,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_palette_rows() {
         let mut st = settings_view();
-        st.settings_move_cursor(10); // Palette
+        st.settings_move_cursor(9); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4376,7 +4376,7 @@ mod tests {
     #[test]
     fn draw_settings_border_palette_row_is_not_dimmed_once_border_color_leaves_static() {
         let mut st = settings_view();
-        st.settings_move_cursor(7); // BorderColorPolicy, defaults to Static
+        st.settings_move_cursor(6); // BorderColorPolicy, defaults to Static
         st.settings_step_right(); // Static -> Rotate
         let backend = TestBackend::new(80, 31);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -4394,7 +4394,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_border_palette_child_rows_dim_too_when_border_color_is_static() {
         let mut st = settings_view(); // border_color_policy defaults to Static
-        st.settings_jump(9); // BorderPalette, expands to first active swatch
+        st.settings_jump(8); // BorderPalette, expands to first active swatch
         let backend = TestBackend::new(80, 31);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();
@@ -4427,7 +4427,7 @@ mod tests {
     #[test]
     fn draw_settings_group_palette_row_dims_once_new_group_color_becomes_static() {
         let mut st = settings_view();
-        st.settings_move_cursor(9); // ColorPolicy
+        st.settings_move_cursor(8); // ColorPolicy
         st.settings_step_right();
         st.settings_step_right(); // Rotate -> Random -> Static
         let backend = TestBackend::new(80, 31);
@@ -4445,9 +4445,8 @@ mod tests {
 
     #[test]
     fn draw_settings_shows_all_three_section_headers() {
-        // Taller than the default 80x20: APPEARANCE now renders at content
-        // line 18 (after both BEHAVIOR's 7 rows and the whole COLORS
-        // section), well past the default viewport.
+        // Taller than the default 80x20: APPEARANCE renders after both
+        // BEHAVIOR's 6 rows and the whole COLORS section, well past the default viewport.
         let text = render_to_string_sized(&settings_view(), 80, 31);
         assert!(text.contains("BEHAVIOR"), "Behavior section header is rendered");
         assert!(text.contains("COLORS"), "Colors section header is rendered");

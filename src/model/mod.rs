@@ -78,7 +78,6 @@ pub struct PickerState {
     pub agents_layout: AgentLayout,
     /// Agent view leaves out agents that are working.
     pub agents_hide_working: bool,
-    pub start_focus_mode: StartFocusMode,
     pub cursor: usize,
     pub dirty: bool,
     pub mode: Mode,
@@ -203,11 +202,7 @@ impl PickerState {
                 .collect(),
             dormant_panes: config.dormant_panes.iter().map(|p| (p.id.clone(), p.since)).collect(),
             pinned_panes: config.pinned_panes.iter().map(|p| p.id.clone()).collect(),
-            focus_mode: match config.start_focus_mode {
-                StartFocusMode::Remember => config.focus_mode,
-                StartFocusMode::Always => true,
-                StartFocusMode::Never => false,
-            },
+            focus_mode: config.focus_mode,
             peeking: false,
             current_session: None,
             agents_oldest_first: config.agents_oldest_first,
@@ -230,7 +225,6 @@ impl PickerState {
             group_reorder_blocked: false,
             break_out_blocked: false,
             pending_group_delete: None,
-            start_focus_mode: config.start_focus_mode,
             number_dormant_sessions: config.number_dormant_sessions,
             remember_expanded_sessions: config.remember_expanded_sessions,
             clear_dormant_on_attach: config.clear_dormant_on_attach,
@@ -267,9 +261,7 @@ impl PickerState {
     /// instead of from `config.expanded`/`remember_expanded_sessions`. Used
     /// to rebuild the picker after a mid-run session/window rename, so a
     /// session expanded this run (even with "remember expanded" off)
-    /// survives the rebuild under its possibly-new name. Every rebuild follows
-    /// a tree action, so it stays in the tree rather than reopening into the
-    /// default mode.
+    /// survives the rebuild under its possibly-new name.
     pub fn build_with_expanded(sessions: Vec<Session>, config: &Config, expanded: Vec<String>) -> PickerState {
         let mut state = Self::build_with_focus(sessions, config, INITIAL_FOCUS, None);
         state.expanded = expanded.into_iter().collect();
@@ -523,7 +515,6 @@ impl PickerState {
         config.agents_oldest_first = self.agents_oldest_first;
         config.agents_layout = self.agents_layout;
         config.agents_hide_working = self.agents_hide_working;
-        config.start_focus_mode = self.start_focus_mode;
         config.number_dormant_sessions = self.number_dormant_sessions;
         config.new_group_color_policy = self.new_group_color_policy;
         config.static_color = self.static_color.clone();

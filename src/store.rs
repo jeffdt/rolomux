@@ -1,6 +1,6 @@
 use crate::model::{
     CaretStyle, ColorPolicy, Group, HEADER_COLORS,
-    SessionMetric, StartFocusMode, ensure_inbox_last, ensure_single_inbox,
+    SessionMetric, ensure_inbox_last, ensure_single_inbox,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -137,7 +137,6 @@ pub struct Config {
     pub remember_expanded_sessions: bool,
     pub expanded: Vec<String>,
     pub session_metric: SessionMetric,
-    pub start_focus_mode: StartFocusMode,
     pub shortcut_color: String,
     pub always_show_shortcuts: bool,
     pub caret_style: CaretStyle,
@@ -194,7 +193,6 @@ impl Default for Config {
             remember_expanded_sessions: false,
             expanded: Vec::new(),
             session_metric: SessionMetric::default(),
-            start_focus_mode: StartFocusMode::default(),
             shortcut_color: "gray".to_string(),
             always_show_shortcuts: true,
             caret_style: CaretStyle::default(),
@@ -278,7 +276,6 @@ struct OutSettings {
     stale_after_hours: u32,
     remember_expanded_sessions: bool,
     session_metric: String,
-    start_focus_mode: String,
     shortcut_color: String,
     always_show_shortcuts: bool,
     caret_style: String,
@@ -432,12 +429,6 @@ impl Config {
             .as_deref()
             .map(SessionMetric::from_config_str)
             .unwrap_or_default();
-        let start_focus_mode = raw
-            .settings
-            .start_focus_mode
-            .as_deref()
-            .map(StartFocusMode::from_config_str)
-            .unwrap_or_default();
         let shortcut_color = raw.settings.shortcut_color.unwrap_or_else(|| "gray".to_string());
         let always_show_shortcuts = raw.settings.always_show_shortcuts.unwrap_or(true);
         let caret_style = raw
@@ -447,7 +438,14 @@ impl Config {
             .map(CaretStyle::from_config_str)
             .unwrap_or_default();
         let caret_blink = raw.settings.caret_blink.unwrap_or(false);
-        let focus_mode = if raw.config_version < 4 { raw.hide_dormant } else { raw.focus_mode };
+        let mut focus_mode = if raw.config_version < 4 { raw.hide_dormant } else { raw.focus_mode };
+        if raw.config_version < 7 {
+            match raw.settings.start_focus_mode.as_deref() {
+                Some("always") => focus_mode = true,
+                Some("never") => focus_mode = false,
+                _ => {}
+            }
+        }
         let agents_layout = if raw.config_version < 6 {
             if raw.agents_flat { AgentLayout::Flat } else { AgentLayout::States }
         } else {
@@ -481,7 +479,6 @@ impl Config {
             remember_expanded_sessions: raw.settings.remember_expanded_sessions.unwrap_or(false),
             expanded: raw.expanded,
             session_metric,
-            start_focus_mode,
             shortcut_color,
             always_show_shortcuts,
             caret_style,
@@ -544,7 +541,6 @@ impl Config {
                 stale_after_hours: self.stale_after_hours,
                 remember_expanded_sessions: self.remember_expanded_sessions,
                 session_metric: self.session_metric.as_config_str().to_string(),
-                start_focus_mode: self.start_focus_mode.as_config_str().to_string(),
                 shortcut_color: self.shortcut_color.clone(),
                 always_show_shortcuts: self.always_show_shortcuts,
                 caret_style: self.caret_style.as_config_str().to_string(),
@@ -1864,31 +1860,36 @@ inbox = true
     }
 
     #[test]
-    fn default_config_has_start_focus_mode_remember() {
-        let cfg = Config::default();
-        assert_eq!(cfg.start_focus_mode, StartFocusMode::Remember);
+    fn v6_start_focus_mode_always_migrates_to_focus_mode_on() {
+        let cfg = load_toml("sfm-always", "config_version = 6\nfocus_mode = false\n\n[settings]\nstart_focus_mode = \"always\"\n");
+        assert!(cfg.focus_mode);
     }
 
     #[test]
-    fn round_trips_start_focus_mode() {
-        let dir = std::env::temp_dir().join(format!("rolomux-start-focus-mode-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("config.toml");
-        let cfg = Config { start_focus_mode: StartFocusMode::Always, ..Default::default() };
-        cfg.save_to(&path).unwrap();
-        let reloaded = Config::load_from(&path);
-        assert_eq!(reloaded.start_focus_mode, StartFocusMode::Always);
-        std::fs::remove_dir_all(&dir).ok();
+    fn v6_start_focus_mode_never_migrates_to_focus_mode_off() {
+        let cfg = load_toml("sfm-never", "config_version = 6\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"never\"\n");
+        assert!(!cfg.focus_mode);
     }
 
     #[test]
-    fn legacy_config_without_start_focus_mode_defaults_to_remember() {
-        let dir = std::env::temp_dir().join(format!("rolomux-nostartfocus-{}", std::process::id()));
+    fn v6_start_focus_mode_remember_keeps_saved_focus_mode() {
+        let cfg = load_toml("sfm-remember", "config_version = 6\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"remember\"\n");
+        assert!(cfg.focus_mode);
+    }
+
+    #[test]
+    fn v7_file_ignores_stray_start_focus_mode() {
+        let cfg = load_toml("sfm-v7", "config_version = 7\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"never\"\n");
+        assert!(cfg.focus_mode);
+    }
+
+    #[test]
+    fn saving_writes_no_start_focus_mode() {
+        let dir = std::env::temp_dir().join(format!("rolomux-sfm-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
-        std::fs::write(&path, "config_version = 4\n").unwrap();
-        let cfg = Config::load_from(&path);
-        assert_eq!(cfg.start_focus_mode, StartFocusMode::Remember);
+        Config::default().save_to(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("start_focus_mode"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
