@@ -48,13 +48,13 @@ pub enum SettingsRow {
     StaleAfter,
 }
 
-/// The 18 top-level Settings rows in fixed display/jump-number order.
+/// The 20 top-level Settings rows in fixed display/jump-number order.
 /// Position `i` in this array is jump number `i + 1`. This is the single
 /// source of truth for both `settings_visible_rows` (which splices child
 /// rows in after `ShortcutColor`/`BorderPalette`/`Palette` when expanded) and
 /// jump-number lookup, so the two can never drift out of sync. Never reorder
 /// this array without updating every fixed-position test that references it
-/// (`settings_visible_rows_collapsed_shows_eighteen_rows_in_order` and the
+/// (`settings_visible_rows_collapsed_shows_twenty_rows_in_order` and the
 /// `settings_move_cursor` row-index tests throughout this file).
 const TOP_LEVEL_ROWS: [SettingsRow; 20] = [
     SettingsRow::DefaultMode,
@@ -79,10 +79,10 @@ const TOP_LEVEL_ROWS: [SettingsRow; 20] = [
     SettingsRow::StaleAfter,
 ];
 
-/// Digits and Alt+digits give 20 jump slots; top-level rows past that are reached with j/k.
 /// Allowed `stale_after_hours` values in cycle order; 0 is off.
 const STALE_AFTER_HOURS: [u32; 6] = [0, 1, 3, 6, 12, 24];
 
+/// Digits and Alt+digits give 20 jump slots; top-level rows past that are reached with j/k.
 const MAX_JUMP_NUMBER: usize = 20;
 
 impl SettingsRow {
@@ -1320,7 +1320,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_visible_rows_collapsed_shows_eighteen_rows_in_order() {
+    fn settings_visible_rows_collapsed_shows_twenty_rows_in_order() {
         let st = settings_state();
         assert_eq!(
             st.settings_visible_rows(),
