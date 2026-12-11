@@ -16,15 +16,19 @@ const PATH_GAP: &str = "   ";
 /// A section of the agent list, as its header names it.
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
+    Pinned,
     State(AgentState),
     NeedsAttention,
+    Stale,
     Dormant,
 }
 
 impl Section {
     fn of(row: &AgentRow, layout: AgentLayout) -> Option<Self> {
         match layout {
+            _ if row.pinned => Some(Self::Pinned),
             _ if row.dormant => (layout != AgentLayout::Flat).then_some(Self::Dormant),
+            _ if row.stale => Some(Self::Stale),
             AgentLayout::States => Some(Self::State(row.state)),
             AgentLayout::Attention if row.state == AgentState::Working => Some(Self::State(AgentState::Working)),
             AgentLayout::Attention => Some(Self::NeedsAttention),
@@ -34,20 +38,23 @@ impl Section {
 
     fn title(self) -> &'static str {
         match self {
+            Self::Pinned => "PINNED",
             Self::State(AgentState::Waiting) => "BLOCKED",
             Self::State(AgentState::Done) => "DONE",
             Self::State(AgentState::Working) => "WORKING",
             Self::NeedsAttention => "NEEDS ATTENTION",
+            Self::Stale => "STALE",
             Self::Dormant => "DORMANT",
         }
     }
 
     fn color(self) -> Color {
         match self {
+            Self::Pinned => Color::Cyan,
             Self::State(state) => agent_color(state),
             // Neither blocked red nor done yellow, since it holds both.
             Self::NeedsAttention => Color::Magenta,
-            Self::Dormant => Color::DarkGray,
+            Self::Stale | Self::Dormant => Color::DarkGray,
         }
     }
 }
@@ -132,7 +139,7 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     let path = truncate_end(&tilde_home(&row.path, home), path_room);
     let (path, age) = if age_cell == 0 { (path, String::new()) } else { (format!("{path:<path_room$}"), format!("  {:>age_width$}", state_age(row))) };
     let dim = secondary(selected);
-    let session_style = if row.dormant { dormant_session(selected) } else if row.here { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { Style::default() };
+    let session_style = if row.dormant || row.stale { dormant_session(selected) } else if row.here { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { Style::default() };
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
     let working = row.state == AgentState::Working && !row.dormant;
@@ -175,8 +182,8 @@ fn detail_lines(row: Option<&AgentRow>, width: usize) -> Vec<Line<'static>> {
 
 /// The footer hint. Toggle keys name what pressing them does: `f` reads `show`
 /// while focus mode hides agents (as in the tree), `s` the other sort order,
-/// `g` the layout after this one, `w` whether working agents are hidden or shown. `q` is
-/// left off to fit the card; it quits like `Esc` everywhere.
+/// `g` the layout after this one, `w` whether working agents are hidden or shown, `p` whether
+/// the selected agent is pinned. `r` and `q` are left off to fit the card; `r` reloads and `q` quits like `Esc`.
 fn agents_footer_hint(state: &PickerState) -> String {
     let focus = if state.focus_mode() { "show" } else { "focus" };
     let sort = if state.agents_oldest_first { "new" } else { "old" };
@@ -186,7 +193,11 @@ fn agents_footer_hint(state: &PickerState) -> String {
         AgentLayout::Flat => "states",
     };
     let working = if state.agents_hide_working { "show" } else { "hide" };
-    format!("1-9 jump · f {focus} · s {sort} · g {layout} · d park · w {working} · r reload · a tree")
+    let pin = match state.agent_rows().get(state.agent_cursor()) {
+        Some(row) if row.pinned => "unpin",
+        _ => "pin",
+    };
+    format!("1-9 jump · f {focus} · s {sort} · g {layout} · d park · p {pin} · w {working} · a tree")
 }
 
 /// Draws the agent view: rows under per-state headers (or one flat list), plus the footer.
@@ -195,9 +206,10 @@ pub(super) fn draw_agents(frame: &mut Frame, state: &PickerState, inner: Rect) {
 }
 
 fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, home: Option<&str>) {
+    // The blank chunks[1] keeps a full list (working rows sit on its bottom edge) off the detail.
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(2), Constraint::Length(2)])
+        .constraints([Constraint::Min(0), Constraint::Length(1), Constraint::Length(2), Constraint::Length(2)])
         .split(inner);
 
     let rows = state.agent_rows();
@@ -226,6 +238,9 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
         let mut working_start: Option<usize> = None;
         for (i, row) in rows.iter().enumerate() {
             let section = Section::of(row, state.agents_layout);
+            if section.is_none() && current.take().is_some() {
+                items.push(ListItem::new(Line::from("")));
+            }
             if let Some(section) = section.filter(|s| current != Some(*s)) {
                 if section == Section::State(AgentState::Working) {
                     working_start = Some(items.len());
@@ -255,13 +270,13 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
     list_state.select(selected_line);
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
 
-    frame.render_widget(Paragraph::new(detail_lines(rows.get(state.agent_cursor()), chunks[1].width as usize)), chunks[1]);
+    frame.render_widget(Paragraph::new(detail_lines(rows.get(state.agent_cursor()), chunks[2].width as usize)), chunks[2]);
 
     let footer = Paragraph::new(vec![
-        footer_rule_line(chunks[2].width, state),
+        footer_rule_line(chunks[3].width, state),
         styled_hint(&agents_footer_hint(state), color_from_name(&state.shortcut_color)),
     ]);
-    frame.render_widget(footer, chunks[2]);
+    frame.render_widget(footer, chunks[3]);
 }
 
 #[cfg(test)]
@@ -562,7 +577,7 @@ mod tests {
 
     #[test]
     fn footer_lists_agent_view_keys() {
-        assert_eq!(agents_footer_hint(&mixed()), "1-9 jump · f focus · s old · g attention · d park · w hide · r reload · a tree");
+        assert_eq!(agents_footer_hint(&mixed()), "1-9 jump · f focus · s old · g attention · d park · p pin · w hide · a tree");
     }
 
     #[test]
@@ -572,7 +587,7 @@ mod tests {
         st.agents_layout = AgentLayout::Flat;
         st.toggle_agent_hide_working();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(text.contains("s new · g states · d park · w show"));
+        assert!(text.contains("s new · g states · d park · p pin · w show"));
     }
 
     #[test]
@@ -598,7 +613,7 @@ mod tests {
         for layout in [AgentLayout::States, AgentLayout::Attention] {
             let mut st = with_layout(layout);
             let buf = render_sized(&st, 20);
-            let last_list_row = 20 - 5;
+            let last_list_row = 20 - 6;
             assert_eq!(row_with(&buf, "alpha"), last_list_row, "{layout:?}");
             assert_eq!(row_with(&buf, "WORKING"), last_list_row - 1, "{layout:?}");
             st.agent_move(2);
@@ -645,6 +660,43 @@ mod tests {
     }
 
     #[test]
+    fn pinned_section_renders_first_with_number_one() {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let mut st = with_layout(layout);
+            while st.agent_rows()[st.agent_cursor()].pane_id != "%1" {
+                st.agent_move(1);
+            }
+            st.toggle_agent_pin();
+            let buf = render(&st, None);
+            let lines = text_of(&buf);
+            let header = row_with(&buf, "PINNED");
+            assert!(header < lines.iter().position(|l| l.contains("beta")).unwrap() as u16, "{layout:?}");
+            let pinned_row = header as usize + 1;
+            assert!(lines[pinned_row].contains("alpha") && lines[pinned_row].contains('1'), "{layout:?}");
+            let glyph_x = (0..buf.area.width).find(|x| "·✢✳✶✻✽".contains(buf[(*x, pinned_row as u16)].symbol())).unwrap_or_else(|| panic!("no glyph {layout:?}"));
+            assert_eq!(buf[(glyph_x, pinned_row as u16)].fg, agent_color(AgentState::Working), "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn flat_layout_separates_pinned_block_from_unpinned_rows() {
+        let mut st = with_layout(AgentLayout::Flat);
+        st.toggle_agent_pin();
+        let lines = text_of(&render(&st, None));
+        let pinned = lines.iter().position(|l| l.contains("PINNED")).unwrap();
+        assert!(lines[pinned + 1].contains("alpha") || lines[pinned + 1].contains("beta") || lines[pinned + 1].contains("gamma"));
+        assert!(lines[pinned + 2].trim_matches(|c: char| !c.is_alphanumeric()).is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn footer_offers_unpin_on_a_pinned_row() {
+        let mut st = mixed();
+        assert!(agents_footer_hint(&st).contains("p pin"));
+        st.toggle_agent_pin();
+        assert!(agents_footer_hint(&st).contains("p unpin"));
+    }
+
+    #[test]
     fn flat_layout_has_no_dormant_header() {
         let mut st = with_layout(AgentLayout::Flat);
         park_selected(&mut st);
@@ -661,6 +713,35 @@ mod tests {
             let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == symbol).unwrap();
             assert_eq!(buf[(x, y)].fg, Color::DarkGray, "{symbol}");
         }
+    }
+
+    fn with_stale(layout: AgentLayout) -> PickerState {
+        let mut st = state_with(vec![
+            ("alpha", vec![pane("%1", AgentState::Waiting, "/a")]),
+            ("beta", vec![AgentPane { since: 10_000 - 7_200, ..pane("%2", AgentState::Done, "/b") }]),
+        ]);
+        st.agents_layout = layout;
+        st.stale_after_hours = 1;
+        st.now = 10_000;
+        st
+    }
+
+    #[test]
+    fn stale_section_header_appears_in_every_layout() {
+        let _clock = crate::ui::tests::freeze_clock(10_000);
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let buf = render(&with_stale(layout), None);
+            assert!(row_with(&buf, "STALE") > row_with(&buf, "alpha"), "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn stale_row_glyph_keeps_its_state_color() {
+        let _clock = crate::ui::tests::freeze_clock(10_000);
+        let buf = render(&with_stale(AgentLayout::States), None);
+        let y = row_with(&buf, "STALE") + 1;
+        let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == AGENT_GLYPH).unwrap();
+        assert_eq!(buf[(x, y)].fg, Color::Yellow);
     }
 
     #[test]

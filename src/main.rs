@@ -771,6 +771,7 @@ fn event_loop(
                     AgentsInput::ToggleLayout => state.toggle_agent_layout(),
                     AgentsInput::ToggleHideWorking => state.toggle_agent_hide_working(),
                     AgentsInput::ToggleDormant => state.toggle_agent_dormant(),
+                    AgentsInput::TogglePin => state.toggle_agent_pin(),
                     AgentsInput::Refresh => state.refresh_agents(tmux.gather().agents),
                     AgentsInput::Search => state.enter_search(),
                     AgentsInput::Quit => return Ok(None),

@@ -120,6 +120,7 @@ pub enum AgentsInput {
     ToggleLayout,
     ToggleHideWorking,
     ToggleDormant,
+    TogglePin,
     Refresh,
     Search,
     Quit,
@@ -130,7 +131,7 @@ pub enum AgentsInput {
 /// highlighted pane, `1`-`9` jump straight to a row, and `a`/`q`/`Esc` leave
 /// (`a` back to the tree, `q`/`Esc` out of the picker). `f` and `⇧F` toggle
 /// focus mode and peek, the same as in the tree. `s` flips the sort, `g`
-/// cycles the layout, `d` parks or unparks the agent, `r` refreshes agent state, and
+/// cycles the layout, `d` parks or unparks the agent, `p` pins or unpins it, `r` refreshes agent state, and
 /// `/` opens search.
 pub fn map_agents_key(key: KeyEvent) -> AgentsInput {
     match key.code {
@@ -140,6 +141,7 @@ pub fn map_agents_key(key: KeyEvent) -> AgentsInput {
         KeyCode::Char('g') => AgentsInput::ToggleLayout,
         KeyCode::Char('w') => AgentsInput::ToggleHideWorking,
         KeyCode::Char('d') => AgentsInput::ToggleDormant,
+        KeyCode::Char('p') => AgentsInput::TogglePin,
         KeyCode::Char('r') => AgentsInput::Refresh,
         KeyCode::Char('/') => AgentsInput::Search,
         KeyCode::Char('j') | KeyCode::Down => AgentsInput::Down,
@@ -402,6 +404,11 @@ mod tests {
     #[test]
     fn d_toggles_agent_dormant() {
         assert_eq!(map_agents_key(key(KeyCode::Char('d'))), AgentsInput::ToggleDormant);
+    }
+
+    #[test]
+    fn p_toggles_agent_pin() {
+        assert_eq!(map_agents_key(key(KeyCode::Char('p'))), AgentsInput::TogglePin);
     }
 
     #[test]

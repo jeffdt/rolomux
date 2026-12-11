@@ -47,7 +47,12 @@ pub mod note;
 
 use crate::store::{AgentLayout, Config};
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// Current unix time in seconds, 0 if the clock is before the epoch.
+fn now_unix() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
 
 pub struct PickerState {
     all: Vec<Session>,
@@ -60,6 +65,8 @@ pub struct PickerState {
     dormant_windows: HashSet<(String, u32)>,
     /// Parked agent panes by pane id, with the agent's `since` when parked.
     dormant_panes: HashMap<String, i64>,
+    /// Pinned agent pane ids in pin order.
+    pinned_panes: Vec<String>,
     focus_mode: bool,
     /// Session-only suspension of focus mode; never persisted.
     peeking: bool,
@@ -138,6 +145,10 @@ pub struct PickerState {
     /// Whether tree and search rows show agent badges.
     pub agent_badges: bool,
     pub agent_auto_refresh: bool,
+    /// Hours of inactivity before blocked and done agents move to the STALE section; 0 is off.
+    pub stale_after_hours: u32,
+    /// Current unix time, refreshed whenever agents are gathered; staleness is measured against it.
+    pub now: i64,
     pub always_show_shortcuts: bool,
     pub caret_style: CaretStyle,
     pub caret_blink: bool,
@@ -192,6 +203,7 @@ impl PickerState {
                 .map(|w| (w.session.clone(), w.index))
                 .collect(),
             dormant_panes: config.dormant_panes.iter().map(|p| (p.id.clone(), p.since)).collect(),
+            pinned_panes: config.pinned_panes.iter().map(|p| p.id.clone()).collect(),
             focus_mode: match config.start_focus_mode {
                 StartFocusMode::Remember => config.focus_mode,
                 StartFocusMode::Always => true,
@@ -236,6 +248,8 @@ impl PickerState {
             background_badge: config.background_badge.clone(),
             agent_badges: config.agent_badges,
             agent_auto_refresh: config.agent_auto_refresh,
+            stale_after_hours: config.stale_after_hours,
+            now: now_unix(),
             always_show_shortcuts: config.always_show_shortcuts,
             caret_style: config.caret_style,
             caret_blink: config.caret_blink,
@@ -494,6 +508,19 @@ impl PickerState {
                 live.or_else(|| config.dormant_panes.iter().find(|p| &p.id == id).cloned().map(|p| crate::store::DormantPane { since, ..p }))
             })
             .collect();
+        config.pinned_panes = self
+            .pinned_panes
+            .iter()
+            .filter_map(|id| {
+                let live = self.all.iter().find_map(|s| {
+                    s.windows.iter().find_map(|w| {
+                        let a = self.window_agents(w).iter().find(|a| &a.pane_id == id)?;
+                        Some(crate::store::PinnedPane { session: s.name.clone(), window: w.index, pane: a.pane_index, id: id.clone() })
+                    })
+                });
+                live.or_else(|| config.pinned_panes.iter().find(|p| &p.id == id).cloned())
+            })
+            .collect();
         config.focus_mode = self.focus_mode;
         config.agents_oldest_first = self.agents_oldest_first;
         config.agents_layout = self.agents_layout;
@@ -511,6 +538,7 @@ impl PickerState {
         config.background_badge = self.background_badge.clone();
         config.agent_badges = self.agent_badges;
         config.agent_auto_refresh = self.agent_auto_refresh;
+        config.stale_after_hours = self.stale_after_hours;
         config.remember_expanded_sessions = self.remember_expanded_sessions;
         config.clear_dormant_on_attach = self.clear_dormant_on_attach;
         config.search_window_names = self.search_window_names;
@@ -617,6 +645,7 @@ impl PickerState {
     /// park whose agent has changed state since it was parked.
     pub fn set_agents(&mut self, agents: HashMap<String, Vec<AgentPane>>) {
         self.agents = agents;
+        self.now = now_unix();
         let live: HashMap<&str, i64> = self.agents.values().flatten().map(|a| (a.pane_id.as_str(), a.since)).collect();
         let before = self.dormant_panes.len();
         self.dormant_panes.retain(|id, since| live.get(id.as_str()).is_none_or(|s| s == since));
@@ -637,6 +666,16 @@ impl PickerState {
     /// window's and session's own flags.
     pub fn is_pane_dormant(&self, pane_id: &str) -> bool {
         self.dormant_panes.contains_key(pane_id)
+    }
+
+    /// Whether `win` of `session` is the window the popup was opened from.
+    pub(super) fn is_here(&self, session: &str, win: &Window) -> bool {
+        win.active && self.current_session.as_deref() == Some(session)
+    }
+
+    /// Whether the agent pane `pane_id` is pinned to the top of the agent view.
+    pub fn is_pane_pinned(&self, pane_id: &str) -> bool {
+        self.pinned_panes.iter().any(|id| id == pane_id)
     }
 
     /// Whether `agent` in window `win` of session `session` is dormant through

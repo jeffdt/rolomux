@@ -82,7 +82,7 @@ bind C new-session \; command-prompt -I "" "rename-session '%%'" \; command-prom
 | `⇧J` / `⇧K` | Move the selected session or window up/down (also `⇧↓` / `⇧↑`): a session row reorders within its group or crosses into the neighboring group; a window row reorders within its session or crosses into the neighboring session. Both wrap around at the top/bottom of the list. |
 | `r` | Rename the selected session or window |
 | `x` | Kill the selected session or window (press again to confirm) |
-| `a` | Open the agent view: every CLI agent pane grouped by state; `1`-`9` or `↵` jumps to its pane, `s` flips newest/oldest first, `g` cycles states/attention/flat layouts, `d` parks the selected agent (hidden by focus mode), `w` hides or shows working agents, `r` reloads agent state, `f`/`⇧F` and `/` work as in the tree, `a` returns |
+| `a` | Open the agent view: every CLI agent pane grouped by state; `1`-`9` or `↵` jumps to its pane, `s` flips newest/oldest first, `g` cycles states/attention/flat layouts, `d` parks the selected agent (hidden by focus mode), `p` pins the selected agent to the top, `w` hides or shows working agents, `r` reloads agent state, `f`/`⇧F` and `/` work as in the tree, `a` returns |
 | `g` | Raise the cursor to group altitude |
 | `n` | Create a new session and switch to it |
 | `b` | Break the selected window out into a new session (placed above its old one) and switch to it |
@@ -203,7 +203,7 @@ If the repeat window closes before your next tap, raise tmux's `repeat-time` (50
 rolomux shows a `✻` for each CLI agent on its window and session rows: red when the agent is waiting on you, yellow when it's done and it's your move, and blue while it's working.
 Agents in dormant sessions, windows or parked panes show a gray badge instead. Turn the badges off with the **Agent badges** setting.
 
-Press `a` for the agent view, which lists every agent pane grouped by state, newest in its state first, or open it directly with a tmux bind such as `bind a display-popup -E -B -w 84 -h 60% "exec rolomux --agents"`. `s` sorts oldest first instead, `g` cycles to a needs-attention layout (blocked and done together) and then one flat list in that order, `d` parks (or unparks) the selected agent, which comes back on its own once it changes state, and `w` hides agents that are working so only the ones waiting on you are listed; `s`, `g` and `w` are remembered. The view refreshes every 2 seconds, so agents move between sections as their state changes; it holds off for a few seconds after each keypress so rows don't shift while you navigate, and `r` reloads right away. A `●` marks the window you opened it from. Working agents twinkle, and in the grouped layouts they sit at the bottom of the view, apart from the ones that need you.
+Press `a` for the agent view, which lists every agent pane grouped by state, newest in its state first, or open it directly with a tmux bind such as `bind a display-popup -E -B -w 84 -h 60% "exec rolomux --agents"`. `s` sorts oldest first instead, `g` cycles to a needs-attention layout (blocked and done together) and then one flat list in that order, `d` parks (or unparks) the selected agent, which comes back on its own once it changes state, and `w` hides agents that are working so only the ones waiting on you are listed; `s`, `g` and `w` are remembered. `p` pins (or unpins) the selected agent: pinned agents stay at the top with the first numbers, through focus mode, parking and `w`. With the Stale after setting on, blocked or done agents untouched for longer than it move to a STALE section near the bottom, still listed and numbered. The view refreshes every 2 seconds, so agents move between sections as their state changes; it holds off for a few seconds after each keypress so rows don't shift while you navigate, and `r` reloads right away. A `●` marks the window you opened it from. Working agents twinkle, and in the grouped layouts they sit at the bottom of the view, apart from the ones that need you.
 Focus mode works there the same as in the tree: `f` hides parked agents and agents in dormant sessions and windows, which otherwise drop to a DORMANT section at the bottom of the list (listed dimmed), and `⇧F` peeks. If focus mode is hiding an agent that's waiting on you, the footer says so in red, for example `1 blocked`.
 
 | Grouped by state (default) | Flat, `g` twice |
@@ -267,6 +267,7 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 - **Caret blink.** Off by default (the caret stays solid). When on, the caret blinks.
 - **Background badge.** The glyph that marks agents with background tasks still running in the agent view. Cycle through ↻, ⧗ and ◔ with `h`/`l`.
 - **Agent badges.** On by default. Whether session and window rows show agent badges, in the tree and in search. The agent view is unaffected.
+- **Stale after.** Off by default. How long a blocked or done agent sits before it moves to the STALE section of the agent view: 1h, 3h, 6h, 12h or 24h.
 - **Auto refresh.** On by default. Whether the agent view refreshes on its own every 2 seconds. Off, it reloads only when you press `r`.
 
 | Key | Action |
@@ -274,7 +275,7 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 | `j` / `k` | Move between rows, wrapping between the first and last row (also `↓` / `↑`) |
 | `h` / `l` | Cycle a value / expand-collapse a color picker (also `←` / `→`) |
 | `Space` / `Enter` | Toggle or activate the selected row |
-| `1`-`9`, `0`, `M-1`-`M-7` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-7` = rows 11-17) |
+| `1`-`9`, `0`, `M-1`-`M-0` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-0` = rows 11-20) |
 | `c` | Cycle the selected color row |
 | `r` | Reset the selected row to its default |
 | `R` | Reset every setting to its default (press twice to confirm; groups and sessions are untouched) |
