@@ -45,7 +45,8 @@ impl Section {
     fn color(self) -> Color {
         match self {
             Self::State(state) => agent_color(state),
-            Self::NeedsAttention => Color::Red,
+            // Neither blocked red nor done yellow, since it holds both.
+            Self::NeedsAttention => Color::Magenta,
             Self::Dormant => Color::DarkGray,
         }
     }
@@ -92,11 +93,6 @@ fn state_age(row: &AgentRow) -> String {
 /// Which optional leading columns every row reserves.
 #[derive(Clone, Copy)]
 struct LeadColumns {
-    /// The state glyph column.
-    glyph: bool,
-    /// Only dormant and working rows fill the glyph column: live sections already say the state,
-    /// but working rows still spin.
-    glyph_dormant_only: bool,
     /// The `●` slot marking the window the popup was opened from.
     here: bool,
 }
@@ -113,11 +109,12 @@ fn label_len(row: &AgentRow) -> usize {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// One agent row: jump number, state glyph (flat and attention lists, and dormant rows), the `●` for the
+/// One agent row: jump number, state glyph, the `●` for the
 /// window you came from (whose session brightens and whose window name takes
 /// the state color), the session dimmed, the agent's window name, path, and the time in state right-aligned at the end.
 fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
-    let color = agent_color(row.state);
+    // Gray like the tree's badge for a dormant agent.
+    let color = if row.dormant { Color::DarkGray } else { agent_color(row.state) };
     let label = if number <= 9 { jump_label(number) } else { "  ".to_string() };
     let (name, window) = label_parts(row);
     let window = format!("{window}{}", " ".repeat(label_width.saturating_sub(label_len(row))));
@@ -128,7 +125,7 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     } else {
         " ".repeat(badge_width + 1)
     };
-    let lead_width = 2 * (lead.glyph as usize + lead.here as usize);
+    let lead_width = 2 * (1 + lead.here as usize);
     let prefix_width = 1 + 2 + lead_width + label_width + badge_cell.chars().count() + PATH_GAP.len();
     let age_cell = if age_width == 0 { 0 } else { age_width + 2 };
     let path_room = width.saturating_sub(prefix_width + age_cell);
@@ -138,15 +135,9 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     let session_style = if row.dormant { dormant_session(selected) } else if row.here { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { Style::default() };
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
-    if lead.glyph {
-        let working = row.state == AgentState::Working && !row.dormant;
-        if lead.glyph_dormant_only && !row.dormant && !working {
-            spans.push(Span::raw("  "));
-        } else {
-            spans.push(Span::styled(if working { spinner } else { AGENT_GLYPH }, Style::default().fg(color)));
-            spans.push(Span::raw(" "));
-        }
-    }
+    let working = row.state == AgentState::Working && !row.dormant;
+    spans.push(Span::styled(if working { spinner } else { AGENT_GLYPH }, Style::default().fg(color)));
+    spans.push(Span::raw(" "));
     if lead.here {
         spans.push(Span::styled(if row.here { "● " } else { "  " }, Style::default().fg(color)));
     }
@@ -230,8 +221,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             .max()
             .unwrap_or(0);
         let age_width = rows.iter().map(|r| state_age(r).chars().count()).max().unwrap_or(0);
-        let states = state.agents_layout == AgentLayout::States;
-        let lead = LeadColumns { glyph: !states || rows.iter().any(|r| r.dormant || r.state == AgentState::Working), glyph_dormant_only: states, here: rows.iter().any(|r| r.here) };
+        let lead = LeadColumns { here: rows.iter().any(|r| r.here) };
         let mut current: Option<Section> = None;
         let mut working_start: Option<usize> = None;
         for (i, row) in rows.iter().enumerate() {
@@ -369,8 +359,8 @@ mod tests {
     #[test]
     fn rows_are_numbered_in_display_order_and_overflow_is_blank() {
         let buf = render(&mixed(), None);
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1   beta"), "blank glyph slot beside the spinning row");
-        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains("│2   gamma"));
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains(&format!("│1 {AGENT_GLYPH} beta")));
+        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("│2 {AGENT_GLYPH} gamma")));
         assert!(still(&text_of(&buf)[row_with(&buf, "alpha") as usize]).contains("│3 · alpha"), "working rows spin");
         let many = state_with((0..11).map(|i| (Box::leak(format!("s{i:02}").into_boxed_str()) as &str, vec![pane("%1", AgentState::Working, "/p")])).collect());
         let buf = render_sized(&many, 40);
@@ -387,7 +377,7 @@ mod tests {
     #[test]
     fn header_gutter_and_glyph_use_the_state_color() {
         let buf = render(&mixed(), None);
-        for (needle, color) in [("BLOCKED", Color::Red), ("DONE", Color::Yellow), ("WORKING", Color::Green)] {
+        for (needle, color) in [("BLOCKED", Color::Red), ("DONE", Color::Yellow), ("WORKING", Color::Blue)] {
             let y = row_with(&buf, needle);
             let x = text_of(&buf)[y as usize].chars().position(|c| c == needle.chars().next().unwrap()).unwrap() as u16;
             assert_eq!(buf[(x, y)].fg, color, "{needle} header");
@@ -399,15 +389,14 @@ mod tests {
     }
 
     #[test]
-    fn state_glyph_is_hidden_in_the_states_layout_and_shown_in_flat() {
-        let mut st = mixed();
-        assert!(!text_of(&render(&st, None)).join("\n").contains(AGENT_GLYPH));
-        st.agents_layout = AgentLayout::Flat;
-        let buf = render(&st, None);
-        let y = row_with(&buf, "gamma");
-        assert!(text_of(&buf)[y as usize].contains(&format!("{AGENT_GLYPH} gamma")));
-        let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == AGENT_GLYPH).unwrap();
-        assert_eq!(buf[(x, y)].fg, Color::Yellow);
+    fn state_glyph_shows_in_every_layout() {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+            let buf = render(&with_layout(layout), None);
+            let y = row_with(&buf, "gamma");
+            assert!(text_of(&buf)[y as usize].contains(&format!("{AGENT_GLYPH} gamma")), "{layout:?}");
+            let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == AGENT_GLYPH).unwrap();
+            assert_eq!(buf[(x, y)].fg, Color::Yellow, "{layout:?}");
+        }
     }
 
     #[test]
@@ -428,7 +417,7 @@ mod tests {
         let beta_line = &text_of(&buf)[beta_y as usize];
         let beta_x = beta_line[..beta_line.find("beta").unwrap()].chars().count() as u16;
         assert_eq!(buf[(beta_x, beta_y)].fg, Color::Reset, "other sessions are white like their windows");
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1     beta"), "other rows reserve the glyph and dot slots");
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains(&format!("│1 {AGENT_GLYPH}   beta")), "other rows reserve the dot slot");
         st.agents_layout = AgentLayout::Flat;
         let buf = render(&st, None);
         assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("{AGENT_GLYPH} ● gamma")));
@@ -439,7 +428,7 @@ mod tests {
         let mut st = mixed_from_gamma();
         st.current_session = Some("elsewhere".into());
         let buf = render(&st, None);
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1   beta"));
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains(&format!("│1 {AGENT_GLYPH} beta")));
     }
 
     #[test]
@@ -636,6 +625,10 @@ mod tests {
         assert!(text.contains("NEEDS ATTENTION") && text.contains("WORKING"));
         assert!(!text.contains("BLOCKED") && !text.contains("DONE"));
         assert!(row_with(&render(&with_layout(AgentLayout::Attention), None), "NEEDS ATTENTION") < row_with(&render(&with_layout(AgentLayout::Attention), None), "WORKING"));
+        let buf = render(&with_layout(AgentLayout::Attention), None);
+        let y = row_with(&buf, "NEEDS ATTENTION");
+        let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "N").unwrap();
+        assert_eq!(buf[(x, y)].fg, Color::Magenta);
     }
 
     #[test]
@@ -659,20 +652,15 @@ mod tests {
     }
 
     #[test]
-    fn attention_rows_show_state_glyph() {
-        let buf = render(&with_layout(AgentLayout::Attention), None);
-        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("{AGENT_GLYPH} gamma")));
-    }
-
-    #[test]
-    fn dormant_rows_show_state_glyph_in_states_layout() {
+    fn dormant_rows_draw_gutter_and_glyph_in_gray() {
         let mut st = with_layout(AgentLayout::States);
         park_selected(&mut st);
         let buf = render(&st, None);
-        let dormant = text_of(&buf)[row_with(&buf, "DORMANT") as usize + 1].clone();
-        assert!(dormant.contains(AGENT_GLYPH), "{dormant}");
-        let live = &text_of(&buf)[row_with(&buf, "gamma") as usize];
-        assert!(!live.contains(AGENT_GLYPH), "{live}");
+        let y = row_with(&buf, "DORMANT") + 1;
+        for symbol in ["│", AGENT_GLYPH] {
+            let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == symbol).unwrap();
+            assert_eq!(buf[(x, y)].fg, Color::DarkGray, "{symbol}");
+        }
     }
 
     #[test]
@@ -764,7 +752,7 @@ mod tests {
         let ya = row_with(&buf, "alpha") as usize;
         assert!(text[ya].contains("↻2"));
         let x = (0..buf.area.width).find(|x| buf[(*x, ya as u16)].symbol() == "↻").unwrap();
-        assert_eq!(buf[(x, ya as u16)].fg, Color::Green);
+        assert_eq!(buf[(x, ya as u16)].fg, Color::Blue);
         assert_eq!(text[ya].find("/pa").map(|i| text[ya][..i].chars().count()), text[row_with(&buf, "beta") as usize].find("/pb").map(|i| text[row_with(&buf, "beta") as usize][..i].chars().count()));
     }
 
