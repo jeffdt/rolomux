@@ -33,6 +33,11 @@ Usage:
                      Write the target to the @rolomux_target tmux option
                      instead of switching (for repeatable `bind -r` keys)
   rolomux --agents   Open straight into the agent view
+  rolomux sleep <session>[:<window>]
+                     Mark a session or window dormant, no UI
+  rolomux wake <session>[:<window>]
+                     Clear a session's or window's dormant flag, no UI
+                     (a window is given by index or name)
   rolomux --version  Print version and exit
   rolomux --help     Print this help and exit
 
@@ -59,6 +64,12 @@ const AGENT_REFRESH: Duration = Duration::from_secs(2);
 const AGENT_REFRESH_HOLD: Duration = Duration::from_secs(3);
 
 fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, cmd, target] = args.as_slice() {
+        if cmd == "sleep" || cmd == "wake" {
+            return set_dormant_from_cli(target, cmd == "sleep");
+        }
+    }
     let mut cycle: Option<i32> = None;
     let mut launch_mode: Option<Mode> = None;
     let target_only = std::env::args().nth(2).as_deref() == Some("--target-only");
@@ -141,6 +152,25 @@ fn main() -> io::Result<()> {
         };
     }
     Ok(())
+}
+
+/// `rolomux sleep|wake <target>`: flip one dormant flag in the saved
+/// config against live tmux state, then exit without drawing anything.
+fn set_dormant_from_cli(target: &str, dormant: bool) -> io::Result<()> {
+    let gathered = RealTmux::new().gather();
+    let path = store::config_path();
+    let mut config = store::Config::load_from(&path);
+    if let Err(msg) = config.set_dormant(&gathered.sessions, target, dormant) {
+        eprintln!("rolomux: {msg}");
+        std::process::exit(1);
+    }
+    config.reconcile(
+        &gathered.session_ids(),
+        &gathered.window_ids(),
+        &gathered.pane_ids(),
+        gathered.server_start,
+    );
+    config.save_to(&path)
 }
 
 fn run_ui(

@@ -177,6 +177,11 @@ Press `d` again on a dormant session to mark it active again.
 
 Think of this as one more tool in your kit to keep your workbench clear and your focus intact.
 
+#### Marking dormant from the command line
+
+Scripts and agents can set the same flags without opening the picker: `rolomux sleep <session>` or `rolomux sleep <session>:<window>` (the window by index or name), and `rolomux wake` with the same targets to clear them.
+Session and window flags stay independent, just as with `d` in the picker.
+
 #### Cycling without the picker
 
 `rolomux --next` and `rolomux --prev` switch straight to the next or previous non-dormant session in picker order, wrapping around at the ends, without opening the popup.
