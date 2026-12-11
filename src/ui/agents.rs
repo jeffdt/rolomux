@@ -94,7 +94,8 @@ fn state_age(row: &AgentRow) -> String {
 struct LeadColumns {
     /// The state glyph column.
     glyph: bool,
-    /// Only dormant rows fill the glyph column: live sections already say the state.
+    /// Only dormant and working rows fill the glyph column: live sections already say the state,
+    /// but working rows still spin.
     glyph_dormant_only: bool,
     /// The `●` slot marking the window the popup was opened from.
     here: bool,
@@ -115,7 +116,7 @@ fn label_len(row: &AgentRow) -> usize {
 /// One agent row: jump number, state glyph (flat and attention lists, and dormant rows), the `●` for the
 /// window you came from (whose session brightens and whose window name takes
 /// the state color), the session dimmed, the agent's window name, path, and the time in state right-aligned at the end.
-fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
+fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
     let color = agent_color(row.state);
     let label = if number <= 9 { jump_label(number) } else { "  ".to_string() };
     let (name, window) = label_parts(row);
@@ -138,10 +139,11 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
     if lead.glyph {
-        if lead.glyph_dormant_only && !row.dormant {
+        let working = row.state == AgentState::Working && !row.dormant;
+        if lead.glyph_dormant_only && !row.dormant && !working {
             spans.push(Span::raw("  "));
         } else {
-            spans.push(Span::styled(AGENT_GLYPH, Style::default().fg(color)));
+            spans.push(Span::styled(if working { spinner } else { AGENT_GLYPH }, Style::default().fg(color)));
             spans.push(Span::raw(" "));
         }
     }
@@ -229,11 +231,15 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             .unwrap_or(0);
         let age_width = rows.iter().map(|r| state_age(r).chars().count()).max().unwrap_or(0);
         let states = state.agents_layout == AgentLayout::States;
-        let lead = LeadColumns { glyph: !states || rows.iter().any(|r| r.dormant), glyph_dormant_only: states, here: rows.iter().any(|r| r.here) };
+        let lead = LeadColumns { glyph: !states || rows.iter().any(|r| r.dormant || r.state == AgentState::Working), glyph_dormant_only: states, here: rows.iter().any(|r| r.here) };
         let mut current: Option<Section> = None;
+        let mut working_start: Option<usize> = None;
         for (i, row) in rows.iter().enumerate() {
             let section = Section::of(row, state.agents_layout);
             if let Some(section) = section.filter(|s| current != Some(*s)) {
+                if section == Section::State(AgentState::Working) {
+                    working_start = Some(items.len());
+                }
                 if current.is_some() {
                     items.push(ListItem::new(Line::from("")));
                 }
@@ -244,7 +250,14 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             if selected {
                 selected_line = Some(items.len());
             }
-            items.push(agent_item(row, i + 1, selected, lead, label_width, badge_width, &state.background_badge, age_width, chunks[0].width as usize, home));
+            items.push(agent_item(row, i + 1, selected, lead, state.spinner_frame(), label_width, badge_width, &state.background_badge, age_width, chunks[0].width as usize, home));
+        }
+        // Working agents (and anything parked below them) sit against the bottom edge, leaving the
+        // top for agents that need you.
+        let gap = (chunks[0].height as usize).saturating_sub(items.len());
+        if let Some(at) = working_start.filter(|_| gap > 0) {
+            items.splice(at..at, (0..gap).map(|_| ListItem::new(Line::from(""))));
+            selected_line = selected_line.map(|line| if line >= at { line + gap } else { line });
         }
     }
     let list = List::new(items).highlight_style(Style::default().bg(SEL_BG).add_modifier(Modifier::BOLD));
@@ -315,6 +328,11 @@ mod tests {
             .collect()
     }
 
+    /// `line` with every spinner frame shown as `·`, so assertions hold whatever frame rendered.
+    fn still(line: &str) -> String {
+        line.chars().map(|c| if "✢✳✶✻✽".contains(c) { '·' } else { c }).collect()
+    }
+
     fn row_with(buf: &Buffer, needle: &str) -> u16 {
         text_of(buf).iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("no row with {needle:?}")) as u16
     }
@@ -351,13 +369,13 @@ mod tests {
     #[test]
     fn rows_are_numbered_in_display_order_and_overflow_is_blank() {
         let buf = render(&mixed(), None);
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1 beta"));
-        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains("│2 gamma"));
-        assert!(text_of(&buf)[row_with(&buf, "alpha") as usize].contains("│3 alpha"));
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1   beta"), "blank glyph slot beside the spinning row");
+        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains("│2   gamma"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "alpha") as usize]).contains("│3 · alpha"), "working rows spin");
         let many = state_with((0..11).map(|i| (Box::leak(format!("s{i:02}").into_boxed_str()) as &str, vec![pane("%1", AgentState::Working, "/p")])).collect());
         let buf = render_sized(&many, 40);
-        assert!(text_of(&buf)[row_with(&buf, "s08") as usize].contains("│9 s08"));
-        assert!(text_of(&buf)[row_with(&buf, "s09") as usize].contains("│  s09"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "s08") as usize]).contains("│9 · s08"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "s09") as usize]).contains("│  · s09"));
     }
 
     fn render_sized(st: &PickerState, height: u16) -> Buffer {
@@ -410,7 +428,7 @@ mod tests {
         let beta_line = &text_of(&buf)[beta_y as usize];
         let beta_x = beta_line[..beta_line.find("beta").unwrap()].chars().count() as u16;
         assert_eq!(buf[(beta_x, beta_y)].fg, Color::Reset, "other sessions are white like their windows");
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1   beta"), "other rows reserve the dot slot");
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1     beta"), "other rows reserve the glyph and dot slots");
         st.agents_layout = AgentLayout::Flat;
         let buf = render(&st, None);
         assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("{AGENT_GLYPH} ● gamma")));
@@ -421,7 +439,7 @@ mod tests {
         let mut st = mixed_from_gamma();
         st.current_session = Some("elsewhere".into());
         let buf = render(&st, None);
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1 beta"));
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1   beta"));
     }
 
     #[test]
@@ -584,6 +602,32 @@ mod tests {
 
     fn park_selected(st: &mut PickerState) {
         st.toggle_agent_dormant();
+    }
+
+    #[test]
+    fn working_section_sits_at_the_bottom_of_the_list() {
+        for layout in [AgentLayout::States, AgentLayout::Attention] {
+            let mut st = with_layout(layout);
+            let buf = render_sized(&st, 20);
+            let last_list_row = 20 - 5;
+            assert_eq!(row_with(&buf, "alpha"), last_list_row, "{layout:?}");
+            assert_eq!(row_with(&buf, "WORKING"), last_list_row - 1, "{layout:?}");
+            st.agent_move(2);
+            let buf = render_sized(&st, 20);
+            let x = (0..buf.area.width).find(|x| buf[(*x, last_list_row)].symbol() == "a").unwrap();
+            assert_eq!(buf[(x, last_list_row)].bg, SEL_BG, "selection follows the row past the gap");
+            st.agent_move(-2);
+            park_selected(&mut st);
+            let buf = render_sized(&st, 20);
+            assert!(row_with(&buf, "WORKING") < row_with(&buf, "DORMANT"), "{layout:?}");
+            assert_eq!(row_with(&buf, "beta"), last_list_row, "parked rows stay below working at the bottom");
+        }
+    }
+
+    #[test]
+    fn flat_layout_stays_top_aligned() {
+        let buf = render_sized(&with_layout(AgentLayout::Flat), 20);
+        assert!(row_with(&buf, "alpha") < 5);
     }
 
     #[test]

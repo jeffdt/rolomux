@@ -13,11 +13,20 @@ use std::time::Duration;
 
 const BLINK_PERIOD: Duration = Duration::from_millis(500);
 
+/// Working-agent spinner: Claude Code's twinkle, played forward then back so it pulses rather than wraps.
+const SPINNER_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+pub const SPINNER_PERIOD: Duration = Duration::from_millis(120);
+
 impl PickerState {
     /// Whether a blinking placeholder should render its text this frame.
     /// Toggles every `BLINK_PERIOD`.
     pub fn blink_visible(&self) -> bool {
         (self.blink_since.elapsed().as_millis() / BLINK_PERIOD.as_millis()).is_multiple_of(2)
+    }
+
+    /// The working-agent spinner glyph for this frame, on the same clock as the blink.
+    pub fn spinner_frame(&self) -> &'static str {
+        SPINNER_FRAMES[(self.blink_since.elapsed().as_millis() / SPINNER_PERIOD.as_millis()) as usize % SPINNER_FRAMES.len()]
     }
 
     /// Test-only: back-date the blink clock by `ago`, so tests can exercise
@@ -43,5 +52,17 @@ mod tests {
 
         st.backdate_blink(Duration::from_millis(500)); // now 1100ms total elapsed
         assert!(st.blink_visible(), "visible again in the next cycle");
+    }
+
+    #[test]
+    fn spinner_advances_each_period_and_pulses_back() {
+        let mut st = state_with_two_groups();
+        assert_eq!(st.spinner_frame(), "·");
+        st.backdate_blink(SPINNER_PERIOD * 4 + SPINNER_PERIOD / 2);
+        assert_eq!(st.spinner_frame(), "✻");
+        st.backdate_blink(SPINNER_PERIOD * 4);
+        assert_eq!(st.spinner_frame(), "✳", "plays back toward the dot");
+        st.backdate_blink(SPINNER_PERIOD * 2);
+        assert_eq!(st.spinner_frame(), "·", "wraps after a full pulse");
     }
 }

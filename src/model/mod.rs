@@ -39,6 +39,7 @@ pub use swap_indicator::SwapDirection;
 use swap_indicator::SwapIndicator;
 
 mod blink;
+pub use blink::SPINNER_PERIOD;
 
 mod agents;
 

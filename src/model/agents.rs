@@ -47,6 +47,11 @@ impl PickerState {
         rows
     }
 
+    /// Whether a live working agent is on screen, so the event loop keeps redrawing its spinner.
+    pub fn agent_spinning(&self) -> bool {
+        self.mode == Mode::Agents && self.agent_rows().iter().any(|r| r.state == AgentState::Working && !r.dormant)
+    }
+
     /// Parks the selected agent, or brings it back if already parked, keeping it selected.
     pub fn toggle_agent_dormant(&mut self) {
         let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };

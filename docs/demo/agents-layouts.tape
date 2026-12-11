@@ -6,7 +6,7 @@
 #   - `cargo build --release` first (PATH is pinned to target/release)
 #
 # Same seeding as agents.tape. Opens the agent view, holds on the grouped
-# layout, then `g` and holds on the flat one. VHS 0.11's `Screenshot`
+# layout, then `g` twice (past the attention layout) and holds on the flat one. VHS 0.11's `Screenshot`
 # command writes nothing here, so both stills are pulled from the throwaway
 # gif and cropped to the popup afterwards:
 #   ffmpeg -ss 1.5 -i /tmp/rolomux-agents-layouts-throwaway.gif -frames:v 1 \
@@ -34,6 +34,8 @@ Show
 Sleep 3s
 
 Hide
+Type "g"
+Sleep 300ms
 Type "g"
 Sleep 500ms
 Show
