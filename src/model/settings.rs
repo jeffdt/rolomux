@@ -1150,7 +1150,7 @@ mod tests {
     #[test]
     fn stale_after_cycles_forward_and_back_and_resets() {
         let mut st = settings_state();
-        st.settings_move_cursor(19);
+        st.settings_move_cursor(16);
         assert_eq!(st.current_settings_row(), SettingsRow::StaleAfter);
         assert_eq!(st.stale_after_hours, 0);
         for expected in [1, 3, 6, 12, 24, 0] {

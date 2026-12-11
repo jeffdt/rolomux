@@ -272,7 +272,7 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 | `j` / `k` | Move between rows, wrapping between the first and last row (also `↓` / `↑`) |
 | `h` / `l` | Cycle a value / expand-collapse a color picker (also `←` / `→`) |
 | `Space` / `Enter` | Toggle or activate the selected row |
-| `1`-`9`, `0`, `M-1`-`M-0` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-0` = rows 11-20) |
+| `1`-`9`, `0`, `M-1`-`M-7` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-7` = rows 11-17) |
 | `c` | Cycle the selected color row |
 | `r` | Reset the selected row to its default |
 | `R` | Reset every setting to its default (press twice to confirm; groups and sessions are untouched) |

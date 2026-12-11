@@ -234,7 +234,7 @@ fn gutter_span() -> Span<'static> {
 
 /// The 2-character jump-number label for a top-level row (reusing the
 /// session list's `⌥N` glyph via `jump_label`), or a blank placeholder for
-/// a child row that has none. Settings always has rows 11-15 on screen, so
+/// a child row that has none. Settings always has rows 11-17 on screen, so
 /// unlike the session list's `wide_numbering` flag this padding is
 /// unconditional here -- there's no narrower case to optimize for.
 fn settings_number_span(row: SettingsRow, selected: bool) -> Vec<Span<'static>> {
