@@ -1,6 +1,6 @@
 use crate::model::{
-    AgentState, ColorPolicy, CreateStage, DefaultMode, Group, Mode, PickerState, Row,
-    Session, SessionMetric, SettingsRow, StartFocusMode, SwapDirection, Window, ALL_NAMED_COLORS,
+    AgentState, ColorPolicy, CreateStage, Group, Mode, PickerState, Row,
+    Session, SessionMetric, SettingsRow, SwapDirection, Window, ALL_NAMED_COLORS,
 };
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -3967,16 +3967,16 @@ mod tests {
     #[test]
     fn draw_settings_shows_description_of_selected_row() {
         let text = render_to_string(&settings_view());
-        // Cursor starts on the first row, DefaultMode.
-        assert!(text.contains("On launch, rolomux opens in Picker mode."));
+        // Cursor starts on the first row, DormantNumbering.
+        assert!(text.contains("Visible dormant sessions receive jump numbers (1-20)."));
     }
 
     #[test]
     fn draw_settings_description_updates_as_cursor_moves() {
         let mut st = settings_view();
-        st.settings_move_cursor(1); // DormantNumbering
+        st.settings_move_cursor(1); // RememberExpanded
         let text = render_to_string(&st);
-        assert!(text.contains("Visible dormant sessions receive jump numbers (1-20)."));
+        assert!(text.contains("Expand/collapse state resets each time the popup opens."));
     }
 
     #[test]
@@ -3985,7 +3985,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         let description_idx = lines
             .iter()
-            .position(|l| l.contains("On launch, rolomux opens in Picker mode."))
+            .position(|l| l.contains("Visible dormant sessions receive jump numbers (1-20)."))
             .expect("description line rendered");
         let hint_idx = lines
             .iter()
@@ -4004,7 +4004,7 @@ mod tests {
         let mut found_description = false;
         for y in 0..buf.area.height {
             let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
-            if let Some(i) = line.find("On launch, rolomux opens") {
+            if let Some(i) = line.find("Visible dormant sessions receive") {
                 found_description = true;
                 assert_ne!(
                     buf[(i as u16, y)].style().fg,
@@ -4025,13 +4025,11 @@ mod tests {
         // 3 rows (rule, key-hint, description), consuming one more row of
         // the list area.
         let text = render_to_string_sized(&settings_view(), 80, 29);
-        assert!(text.contains("Default mode"));
-        assert!(text.contains("Picker"));
         assert!(text.contains("Number dormant sessions"));
         assert!(text.contains("On"));
         assert!(text.contains("New group color"));
         assert!(text.contains("Rotate"));
-        assert!(text.contains("Group palette"));
+        assert!(text.contains("Palette"));
         assert!(text.contains("active"));
         assert!(text.contains("Esc"));
     }
@@ -4046,7 +4044,7 @@ mod tests {
     #[test]
     fn draw_settings_remember_expanded_shows_on_when_toggled_on() {
         let mut st = settings_view();
-        st.settings_move_cursor(2); // RememberExpanded
+        st.settings_move_cursor(1); // RememberExpanded
         st.settings_step_right();
         let text = render_to_string(&st);
         let row = text
@@ -4069,7 +4067,7 @@ mod tests {
     #[test]
     fn draw_settings_clear_dormant_on_attach_shows_on_when_toggled_on() {
         let mut st = settings_view();
-        st.settings_move_cursor(4); // ClearDormantOnAttach
+        st.settings_move_cursor(3); // ClearDormantOnAttach
         st.settings_step_right();
         let text = render_to_string(&st);
         let row = text
@@ -4089,7 +4087,7 @@ mod tests {
     #[test]
     fn draw_settings_session_metric_cycles_through_labels() {
         let mut st = settings_view();
-        st.settings_move_cursor(3); // SessionMetric
+        st.settings_move_cursor(2); // SessionMetric
         st.settings_step_right();
         let text = render_to_string(&st);
         let row = text
@@ -4180,7 +4178,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_shortcut_color_shows_radio_glyphs() {
         let mut st = settings_view();
-        st.settings_move_cursor(12); // ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right();
         let text = render_to_string(&st);
         assert!(text.contains("●"));
@@ -4190,7 +4188,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_palette_shows_swatches_and_checkboxes() {
         let mut st = settings_view();
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4206,7 +4204,7 @@ mod tests {
     #[test]
     fn draw_settings_shows_static_color_value_when_policy_is_static() {
         let mut st = settings_view();
-        st.settings_move_cursor(10); // ColorPolicy row
+        st.settings_move_cursor(7); // ColorPolicy row
         st.settings_step_right(); // Rotate -> Random
         st.settings_step_right(); // Random -> Static
         st.static_color = "magenta".to_string();
@@ -4238,8 +4236,8 @@ mod tests {
         let text = render_to_string(&settings_view());
         let row = text
             .lines()
-            .find(|line| line.contains("Default mode"))
-            .expect("Default mode row is rendered");
+            .find(|line| line.contains("Number dormant sessions"))
+            .expect("Number dormant sessions row is rendered");
         // Strip margin and frame border to check the actual content.
         let content = row.chars().skip(3).collect::<String>();
         assert!(content.starts_with("│"), "settings row should start with a gutter bar: {row:?}");
@@ -4255,7 +4253,7 @@ mod tests {
         let mut found_dim_bar = false;
         for y in 0..buf.area.height {
             let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
-            if let Some(label_x) = line.find("Default mode") {
+            if let Some(label_x) = line.find("Number dormant sessions") {
                 for x in (POPUP_MARGIN + 1)..(label_x as u16) {
                     let cell = &buf[(x, y)];
                     if cell.symbol() == "│" && cell.style().fg == Some(Color::DarkGray) {
@@ -4264,7 +4262,7 @@ mod tests {
                 }
             }
         }
-        assert!(found_dim_bar, "Default mode row shows a dim gutter bar");
+        assert!(found_dim_bar, "Number dormant sessions row shows a dim gutter bar");
     }
 
     #[test]
@@ -4272,31 +4270,31 @@ mod tests {
         let text = render_to_string(&settings_view());
         let row = text
             .lines()
-            .find(|line| line.contains("Default mode"))
-            .expect("Default mode row is rendered");
+            .find(|line| line.contains("Number dormant sessions"))
+            .expect("Number dormant sessions row is rendered");
         // Strip margin and frame border to check the actual content.
         let content = row.chars().skip(3).collect::<String>();
-        assert!(content.starts_with("│1"), "row 1 (Default mode) shows jump number 1: {row:?}");
+        assert!(content.starts_with("│1"), "row 1 (Number dormant sessions) shows jump number 1: {row:?}");
     }
 
     #[test]
     fn draw_settings_row_eleven_shows_the_alt_glyph_jump_label() {
-        // New group color (row 11) sits below the fold at the default 80x20
-        // size; needs a taller viewport to render.
+        // Inbox icon (row 11) sits below the fold at the default 80x20 size;
+        // needs a taller viewport to render.
         let text = render_to_string_sized(&settings_view(), 80, 26);
         let row = text
             .lines()
-            .find(|line| line.contains("New group color"))
-            .expect("New group color row (jump number 11) is rendered");
+            .find(|line| line.contains("Inbox icon"))
+            .expect("Inbox icon row (jump number 11) is rendered");
         // Strip margin and frame border to check the actual content.
         let content = row.chars().skip(3).collect::<String>();
-        assert!(content.starts_with("│⌥1"), "row 11 (New group color) shows the Alt+1 jump label: {row:?}");
+        assert!(content.starts_with("│⌥1"), "row 11 (Inbox icon) shows the Alt+1 jump label: {row:?}");
     }
 
     #[test]
     fn draw_settings_child_color_option_rows_are_unchanged_by_jump_numbering() {
         let mut st = settings_view();
-        st.settings_move_cursor(12); // ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4314,7 +4312,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_color_options() {
         let mut st = settings_view();
-        st.settings_move_cursor(12); // ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4329,7 +4327,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_palette_rows() {
         let mut st = settings_view();
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4359,44 +4357,30 @@ mod tests {
         assert!(content.starts_with("│"), "ColorPolicy row should continue the gutter bar: {row:?}");
     }
 
-    #[test]
-    fn draw_settings_border_palette_row_is_dimmed_when_border_color_is_static() {
-        let st = settings_view(); // border_color_policy defaults to Static
-        let backend = TestBackend::new(80, 31);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &st)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Border palette");
-        for x in card_interior(&buf) {
-            assert!(
-                buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Border palette row should dim while Border color is Static"
-            );
-        }
-    }
-
-    #[test]
-    fn draw_settings_border_palette_row_is_not_dimmed_once_border_color_leaves_static() {
+    fn palette_row_is_dimmed(border: ColorPolicy, group: ColorPolicy) -> bool {
         let mut st = settings_view();
-        st.settings_move_cursor(8); // BorderColorPolicy, defaults to Static
-        st.settings_step_right(); // Static -> Rotate
+        st.border_color_policy = border;
+        st.new_group_color_policy = group;
         let backend = TestBackend::new(80, 31);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();
         let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Border palette");
-        for x in card_interior(&buf) {
-            assert!(
-                !buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Border palette row should not dim once Border color leaves Static"
-            );
-        }
+        let y = row_of(&buf, "Palette");
+        card_interior(&buf).all(|x| buf[(x, y)].style().add_modifier.contains(Modifier::DIM))
     }
 
     #[test]
-    fn draw_settings_expanded_border_palette_child_rows_dim_too_when_border_color_is_static() {
-        let mut st = settings_view(); // border_color_policy defaults to Static
-        st.settings_jump(10); // BorderPalette, expands to first active swatch
+    fn draw_settings_palette_dims_only_when_both_color_policies_are_static() {
+        assert!(palette_row_is_dimmed(ColorPolicy::Static, ColorPolicy::Static));
+        assert!(!palette_row_is_dimmed(ColorPolicy::Static, ColorPolicy::Rotate));
+        assert!(!palette_row_is_dimmed(ColorPolicy::Rotate, ColorPolicy::Static));
+    }
+
+    #[test]
+    fn draw_settings_expanded_palette_child_rows_dim_too_when_both_color_policies_are_static() {
+        let mut st = settings_view();
+        st.new_group_color_policy = ColorPolicy::Static;
+        st.settings_jump(9); // Palette, expands to first active swatch
         let backend = TestBackend::new(80, 31);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();
@@ -4405,51 +4389,15 @@ mod tests {
         for x in card_interior(&buf) {
             assert!(
                 buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "expanded Border palette child row should dim too"
-            );
-        }
-    }
-
-    #[test]
-    fn draw_settings_group_palette_row_is_not_dimmed_when_new_group_color_is_rotate() {
-        let st = settings_view(); // new_group_color_policy defaults to Rotate
-        let backend = TestBackend::new(80, 31);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &st)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Group palette");
-        for x in card_interior(&buf) {
-            assert!(
-                !buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Group palette row should not dim while New group color is Rotate"
-            );
-        }
-    }
-
-    #[test]
-    fn draw_settings_group_palette_row_dims_once_new_group_color_becomes_static() {
-        let mut st = settings_view();
-        st.settings_move_cursor(10); // ColorPolicy
-        st.settings_step_right();
-        st.settings_step_right(); // Rotate -> Random -> Static
-        let backend = TestBackend::new(80, 31);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|f| draw(f, &st)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let y = row_of(&buf, "Group palette");
-        for x in card_interior(&buf) {
-            assert!(
-                buf[(x, y)].style().add_modifier.contains(Modifier::DIM),
-                "Group palette row should dim once New group color is Static"
+                "expanded Palette child row should dim too"
             );
         }
     }
 
     #[test]
     fn draw_settings_shows_all_three_section_headers() {
-        // Taller than the default 80x20: APPEARANCE now renders at content
-        // line 18 (after both BEHAVIOR's 7 rows and the whole COLORS
-        // section), well past the default viewport.
+        // Taller than the default 80x20: APPEARANCE renders after both
+        // BEHAVIOR's 6 rows and the whole COLORS section, well past the default viewport.
         let text = render_to_string_sized(&settings_view(), 80, 31);
         assert!(text.contains("BEHAVIOR"), "Behavior section header is rendered");
         assert!(text.contains("COLORS"), "Colors section header is rendered");
@@ -4457,12 +4405,12 @@ mod tests {
     }
 
     #[test]
-    fn draw_settings_behavior_header_precedes_default_mode_row() {
+    fn draw_settings_behavior_header_precedes_number_dormant_row() {
         let text = render_to_string(&settings_view());
         let lines: Vec<&str> = text.lines().collect();
         let header_idx = lines.iter().position(|l| l.contains("BEHAVIOR")).expect("BEHAVIOR header rendered");
-        let row_idx = lines.iter().position(|l| l.contains("Default mode")).expect("Default mode row rendered");
-        assert!(header_idx < row_idx, "BEHAVIOR header should render above the Default mode row");
+        let row_idx = lines.iter().position(|l| l.contains("Number dormant sessions")).expect("Number dormant sessions row rendered");
+        assert!(header_idx < row_idx, "BEHAVIOR header should render above the Number dormant sessions row");
     }
 
     #[test]
@@ -4556,7 +4504,7 @@ mod tests {
     #[test]
     fn draw_settings_selection_stays_aligned_with_cursor_after_headers_are_spliced_in() {
         let mut st = settings_view();
-        st.settings_move_cursor(2); // RememberExpanded: 3rd row in the model's flat, header-free list
+        st.settings_move_cursor(1); // RememberExpanded: 2nd row in the model's flat, header-free list
         let backend = TestBackend::new(80, 20);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();

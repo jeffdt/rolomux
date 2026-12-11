@@ -1,6 +1,6 @@
 use crate::model::{
-    CaretStyle, ColorPolicy, DefaultMode, Group, HEADER_COLORS,
-    SessionMetric, StartFocusMode, ensure_inbox_last, ensure_single_inbox,
+    CaretStyle, ColorPolicy, Group, HEADER_COLORS,
+    SessionMetric, ensure_inbox_last, ensure_single_inbox,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -31,7 +31,12 @@ use std::path::{Path, PathBuf};
 // v5 -> v6: the `agents_flat` bool becomes the three-way `agents_layout`
 // (`true` maps to `flat`, anything else to the default `states`).
 // `agents_flat` becomes migration-input-only.
-pub const CONFIG_VERSION: u32 = 6;
+//
+// v6 -> v7: `default_mode` and `border_active_palette` retired (the launch
+// flags choose the start screen; border and group colors share
+// `active_palette`), dropped on next save. `start_focus_mode` retired too
+// and ignored: the saved `focus_mode` alone decides the opening state.
+pub const CONFIG_VERSION: u32 = 7;
 
 /// A single window-level dormant entry: `session`/`index` locate it the
 /// same way `SwitchWindow`/`focus_window` address any window, and `id`
@@ -117,14 +122,12 @@ pub struct Config {
     pub agents_layout: AgentLayout,
     /// Agent view leaves out agents that are working.
     pub agents_hide_working: bool,
-    pub default_mode: DefaultMode,
     pub number_dormant_sessions: bool,
     pub clear_dormant_on_attach: bool,
     pub search_window_names: bool,
     pub new_group_color_policy: ColorPolicy,
     pub static_color: String,
     pub active_palette: Vec<String>,
-    pub border_active_palette: Vec<String>,
     pub border_color: String,
     pub border_color_policy: ColorPolicy,
     pub inbox_icon: String,
@@ -138,7 +141,6 @@ pub struct Config {
     pub remember_expanded_sessions: bool,
     pub expanded: Vec<String>,
     pub session_metric: SessionMetric,
-    pub start_focus_mode: StartFocusMode,
     pub shortcut_color: String,
     pub always_show_shortcuts: bool,
     pub caret_style: CaretStyle,
@@ -157,14 +159,6 @@ fn default_active_palette() -> Vec<String> {
     HEADER_COLORS.iter().map(|s| s.to_string()).collect()
 }
 
-/// The border-color palette a fresh `Config` starts with, and the fallback
-/// when a loaded config has no (or an empty) `border_active_palette`. Same
-/// value as `default_active_palette` today, but a separate fn so the two
-/// palettes can diverge without confusion later.
-fn default_border_active_palette() -> Vec<String> {
-    HEADER_COLORS.iter().map(|s| s.to_string()).collect()
-}
-
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -178,14 +172,12 @@ impl Default for Config {
             agents_oldest_first: false,
             agents_layout: AgentLayout::default(),
             agents_hide_working: false,
-            default_mode: DefaultMode::default(),
             number_dormant_sessions: true,
             clear_dormant_on_attach: false,
             search_window_names: false,
             new_group_color_policy: ColorPolicy::default(),
             static_color: "cyan".to_string(),
             active_palette: default_active_palette(),
-            border_active_palette: default_border_active_palette(),
             border_color: "green".to_string(),
             border_color_policy: ColorPolicy::Static,
             inbox_icon: "⊛".to_string(),
@@ -196,7 +188,6 @@ impl Default for Config {
             remember_expanded_sessions: false,
             expanded: Vec::new(),
             session_metric: SessionMetric::default(),
-            start_focus_mode: StartFocusMode::default(),
             shortcut_color: "gray".to_string(),
             always_show_shortcuts: true,
             caret_style: CaretStyle::default(),
@@ -220,8 +211,6 @@ struct RawGroup {
 #[derive(Deserialize, Default)]
 struct RawSettings {
     #[serde(default)]
-    default_mode: Option<String>,
-    #[serde(default)]
     number_dormant_sessions: Option<bool>,
     #[serde(default)]
     clear_dormant_on_attach: Option<bool>,
@@ -233,8 +222,6 @@ struct RawSettings {
     static_color: Option<String>,
     #[serde(default)]
     active_palette: Option<Vec<String>>,
-    #[serde(default)]
-    border_active_palette: Option<Vec<String>>,
     #[serde(default)]
     border_color: Option<String>,
     #[serde(default)]
@@ -253,8 +240,6 @@ struct RawSettings {
     #[serde(default)]
     session_metric: Option<String>,
     #[serde(default)]
-    start_focus_mode: Option<String>,
-    #[serde(default)]
     shortcut_color: Option<String>,
     #[serde(default)]
     always_show_shortcuts: Option<bool>,
@@ -266,14 +251,12 @@ struct RawSettings {
 
 #[derive(serde::Serialize)]
 struct OutSettings {
-    default_mode: String,
     number_dormant_sessions: bool,
     clear_dormant_on_attach: bool,
     search_window_names: bool,
     new_group_color_policy: String,
     static_color: String,
     active_palette: Vec<String>,
-    border_active_palette: Vec<String>,
     border_color: String,
     border_color_policy: String,
     inbox_icon: String,
@@ -283,7 +266,6 @@ struct OutSettings {
     stale_after_hours: u32,
     remember_expanded_sessions: bool,
     session_metric: String,
-    start_focus_mode: String,
     shortcut_color: String,
     always_show_shortcuts: bool,
     caret_style: String,
@@ -404,12 +386,6 @@ impl Config {
         }
         ensure_single_inbox(&mut groups);
         ensure_inbox_last(&mut groups);
-        let default_mode = raw
-            .settings
-            .default_mode
-            .as_deref()
-            .map(DefaultMode::from_config_str)
-            .unwrap_or_default();
         let new_group_color_policy = raw
             .settings
             .new_group_color_policy
@@ -432,22 +408,11 @@ impl Config {
             .active_palette
             .filter(|p| !p.is_empty())
             .unwrap_or_else(default_active_palette);
-        let border_active_palette = raw
-            .settings
-            .border_active_palette
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(default_border_active_palette);
         let session_metric = raw
             .settings
             .session_metric
             .as_deref()
             .map(SessionMetric::from_config_str)
-            .unwrap_or_default();
-        let start_focus_mode = raw
-            .settings
-            .start_focus_mode
-            .as_deref()
-            .map(StartFocusMode::from_config_str)
             .unwrap_or_default();
         let shortcut_color = raw.settings.shortcut_color.unwrap_or_else(|| "gray".to_string());
         let always_show_shortcuts = raw.settings.always_show_shortcuts.unwrap_or(true);
@@ -475,14 +440,12 @@ impl Config {
             agents_oldest_first: raw.agents_oldest_first,
             agents_layout,
             agents_hide_working: raw.agents_hide_working,
-            default_mode,
             number_dormant_sessions: raw.settings.number_dormant_sessions.unwrap_or(true),
             clear_dormant_on_attach: raw.settings.clear_dormant_on_attach.unwrap_or(false),
             search_window_names: raw.settings.search_window_names.unwrap_or(false),
             new_group_color_policy,
             static_color,
             active_palette,
-            border_active_palette,
             border_color,
             border_color_policy,
             inbox_icon,
@@ -493,7 +456,6 @@ impl Config {
             remember_expanded_sessions: raw.settings.remember_expanded_sessions.unwrap_or(false),
             expanded: raw.expanded,
             session_metric,
-            start_focus_mode,
             shortcut_color,
             always_show_shortcuts,
             caret_style,
@@ -540,14 +502,12 @@ impl Config {
             agents_layout: self.agents_layout,
             agents_hide_working: self.agents_hide_working,
             settings: OutSettings {
-                default_mode: self.default_mode.as_config_str().to_string(),
                 number_dormant_sessions: self.number_dormant_sessions,
                 clear_dormant_on_attach: self.clear_dormant_on_attach,
                 search_window_names: self.search_window_names,
                 new_group_color_policy: self.new_group_color_policy.as_config_str().to_string(),
                 static_color: self.static_color.clone(),
                 active_palette: self.active_palette.clone(),
-                border_active_palette: self.border_active_palette.clone(),
                 border_color: self.border_color.clone(),
                 border_color_policy: self.border_color_policy.as_config_str().to_string(),
                 inbox_icon: self.inbox_icon.clone(),
@@ -557,7 +517,6 @@ impl Config {
                 stale_after_hours: self.stale_after_hours,
                 remember_expanded_sessions: self.remember_expanded_sessions,
                 session_metric: self.session_metric.as_config_str().to_string(),
-                start_focus_mode: self.start_focus_mode.as_config_str().to_string(),
                 shortcut_color: self.shortcut_color.clone(),
                 always_show_shortcuts: self.always_show_shortcuts,
                 caret_style: self.caret_style.as_config_str().to_string(),
@@ -1058,6 +1017,23 @@ mod tests {
     }
 
     #[test]
+    fn v6_default_mode_key_loads_and_is_dropped_on_save() {
+        let dir = std::env::temp_dir().join(format!("rolomux-v6-defaultmode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "config_version = 6\n\n[settings]\ndefault_mode = \"search\"\n").unwrap();
+
+        let cfg = Config::load_from(&path);
+        let out = dir.join("out.toml");
+        cfg.save_to(&out).unwrap();
+        let written = std::fs::read_to_string(&out).unwrap();
+        assert!(!written.contains("default_mode"));
+        assert!(written.contains("config_version = 7"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn v5_file_is_never_remigrated() {
         // Mirrors migration_does_not_rerun_once_versioned: a file already
         // stamped at the current version round-trips unchanged even if it
@@ -1068,12 +1044,12 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "config_version = 5\n\n[settings]\nnew_group_position = \"top\"\ndefault_mode = \"search\"\n",
+            "config_version = 5\n\n[settings]\nnew_group_position = \"top\"\nnumber_dormant_sessions = false\n",
         )
         .unwrap();
 
         let cfg = Config::load_from(&path);
-        assert_eq!(cfg.default_mode, DefaultMode::Search, "current-version file reads real settings normally");
+        assert!(!cfg.number_dormant_sessions, "current-version file reads real settings normally");
 
         let out = dir.join("out.toml");
         cfg.save_to(&out).unwrap();
@@ -1140,7 +1116,6 @@ mod tests {
     #[test]
     fn default_config_seeds_settings_from_header_colors() {
         let cfg = Config::default();
-        assert_eq!(cfg.default_mode, DefaultMode::Picker);
         assert!(cfg.number_dormant_sessions);
         assert_eq!(cfg.new_group_color_policy, ColorPolicy::Rotate);
         assert_eq!(cfg.static_color, "cyan");
@@ -1159,7 +1134,6 @@ mod tests {
         // A config_version=1 file from before [settings] existed.
         std::fs::write(&path, "config_version = 1\nsort = \"activity\"\n").unwrap();
         let cfg = Config::load_from(&path);
-        assert_eq!(cfg.default_mode, DefaultMode::Picker);
         assert!(cfg.number_dormant_sessions);
         assert_eq!(cfg.new_group_color_policy, ColorPolicy::Rotate);
         assert_eq!(cfg.static_color, "cyan");
@@ -1312,7 +1286,6 @@ inbox = true
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         let cfg = Config {
-            default_mode: DefaultMode::Search,
             number_dormant_sessions: false,
             new_group_color_policy: ColorPolicy::Static,
             static_color: "magenta".to_string(),
@@ -1324,7 +1297,6 @@ inbox = true
         cfg.save_to(&path).unwrap();
         let reloaded = Config::load_from(&path);
         assert!(reloaded.search_window_names);
-        assert_eq!(reloaded.default_mode, DefaultMode::Search);
         assert!(!reloaded.number_dormant_sessions);
         assert_eq!(reloaded.new_group_color_policy, ColorPolicy::Static);
         assert_eq!(reloaded.static_color, "magenta");
@@ -1864,31 +1836,18 @@ inbox = true
     }
 
     #[test]
-    fn default_config_has_start_focus_mode_remember() {
-        let cfg = Config::default();
-        assert_eq!(cfg.start_focus_mode, StartFocusMode::Remember);
+    fn stray_start_focus_mode_is_ignored() {
+        let cfg = load_toml("sfm-stray", "config_version = 6\nfocus_mode = true\n\n[settings]\nstart_focus_mode = \"never\"\n");
+        assert!(cfg.focus_mode);
     }
 
     #[test]
-    fn round_trips_start_focus_mode() {
-        let dir = std::env::temp_dir().join(format!("rolomux-start-focus-mode-{}", std::process::id()));
+    fn saving_writes_no_start_focus_mode() {
+        let dir = std::env::temp_dir().join(format!("rolomux-sfm-save-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
-        let cfg = Config { start_focus_mode: StartFocusMode::Always, ..Default::default() };
-        cfg.save_to(&path).unwrap();
-        let reloaded = Config::load_from(&path);
-        assert_eq!(reloaded.start_focus_mode, StartFocusMode::Always);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn legacy_config_without_start_focus_mode_defaults_to_remember() {
-        let dir = std::env::temp_dir().join(format!("rolomux-nostartfocus-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("config.toml");
-        std::fs::write(&path, "config_version = 4\n").unwrap();
-        let cfg = Config::load_from(&path);
-        assert_eq!(cfg.start_focus_mode, StartFocusMode::Remember);
+        Config::default().save_to(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("start_focus_mode"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2088,47 +2047,20 @@ inbox = true
     }
 
     #[test]
-    fn default_config_seeds_border_palette_from_header_colors() {
-        let cfg = Config::default();
-        assert_eq!(
-            cfg.border_active_palette,
-            HEADER_COLORS.iter().map(|s| s.to_string()).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn empty_border_active_palette_on_disk_falls_back_to_default() {
-        // Guards the same invariant `empty_active_palette_on_disk_falls_back_to_default`
-        // protects for the group palette: a hand-edited config can never load a
-        // zero-length border palette.
-        let dir = std::env::temp_dir().join(format!("rolomux-emptyborderpal-{}", std::process::id()));
+    fn v6_differing_border_palette_is_dropped_and_active_palette_kept() {
+        let dir = std::env::temp_dir().join(format!("rolomux-borderpal-drop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "config_version = 1\nsort = \"activity\"\n\n[settings]\nborder_active_palette = []\n",
+            "config_version = 6\n\n[settings]\nactive_palette = [\"red\", \"cyan\"]\nborder_active_palette = [\"white\"]\n",
         )
         .unwrap();
         let cfg = Config::load_from(&path);
-        assert_eq!(
-            cfg.border_active_palette,
-            HEADER_COLORS.iter().map(|s| s.to_string()).collect::<Vec<_>>()
-        );
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn round_trips_border_active_palette() {
-        let dir = std::env::temp_dir().join(format!("rolomux-borderpal-rt-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("config.toml");
-        let cfg = Config {
-            border_active_palette: vec!["red".to_string(), "cyan".to_string()],
-            ..Default::default()
-        };
+        assert_eq!(cfg.active_palette, vec!["red".to_string(), "cyan".to_string()]);
         cfg.save_to(&path).unwrap();
-        let reloaded = Config::load_from(&path);
-        assert_eq!(reloaded.border_active_palette, vec!["red".to_string(), "cyan".to_string()]);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("border_active_palette"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

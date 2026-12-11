@@ -5,34 +5,27 @@
 use super::*;
 
 /// Transient per-open UI state for the settings overlay: the cursor row and
-/// which of the three color sub-lists (`palette_expanded`,
-/// `border_palette_expanded`, `shortcut_color_expanded`) are currently
-/// expanded. Rebuilt on every open (never persisted), so it starts at its
-/// `Default`.
+/// which of the two color sub-lists (`palette_expanded`,
+/// `shortcut_color_expanded`) are currently expanded. Rebuilt on every open
+/// (never persisted), so it starts at its `Default`.
 #[derive(Default)]
 pub(super) struct SettingsUiState {
     cursor: usize,
     palette_expanded: bool,
-    border_palette_expanded: bool,
     shortcut_color_expanded: bool,
     reset_all_armed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsRow {
-    DefaultMode,
     DormantNumbering,
     RememberExpanded,
     SessionMetric,
     ClearDormantOnAttach,
-    StartFocusMode,
     ShortcutVisibility,
     SearchWindowNames,
     InboxIcon,
     BorderColorPolicy,
-    BorderPalette,
-    /// Index into `PickerState::settings_border_palette_rows()`'s display order.
-    BorderPaletteColor(usize),
     ShortcutColor,
     /// Index into `ALL_NAMED_COLORS`.
     ShortcutColorOption(usize),
@@ -48,25 +41,22 @@ pub enum SettingsRow {
     StaleAfter,
 }
 
-/// The 20 top-level Settings rows in fixed display/jump-number order.
+/// The 17 top-level Settings rows in fixed display/jump-number order.
 /// Position `i` in this array is jump number `i + 1`. This is the single
 /// source of truth for both `settings_visible_rows` (which splices child
-/// rows in after `ShortcutColor`/`BorderPalette`/`Palette` when expanded) and
+/// rows in after `ShortcutColor`/`Palette` when expanded) and
 /// jump-number lookup, so the two can never drift out of sync. Never reorder
 /// this array without updating every fixed-position test that references it
-/// (`settings_visible_rows_collapsed_shows_twenty_rows_in_order` and the
+/// (`settings_visible_rows_collapsed_shows_seventeen_rows_in_order` and the
 /// `settings_move_cursor` row-index tests throughout this file).
-const TOP_LEVEL_ROWS: [SettingsRow; 20] = [
-    SettingsRow::DefaultMode,
+const TOP_LEVEL_ROWS: [SettingsRow; 17] = [
     SettingsRow::DormantNumbering,
     SettingsRow::RememberExpanded,
     SettingsRow::SessionMetric,
     SettingsRow::ClearDormantOnAttach,
-    SettingsRow::StartFocusMode,
     SettingsRow::ShortcutVisibility,
     SettingsRow::SearchWindowNames,
     SettingsRow::BorderColorPolicy,
-    SettingsRow::BorderPalette,
     SettingsRow::ColorPolicy,
     SettingsRow::Palette,
     SettingsRow::ShortcutColor,
@@ -97,12 +87,6 @@ impl SettingsRow {
     /// self-explanatory.
     pub fn description(&self, state: &PickerState) -> String {
         match self {
-            SettingsRow::DefaultMode => match state.default_mode {
-                DefaultMode::Picker => "On launch, rolomux opens in Picker mode.",
-                DefaultMode::Search => "On launch, rolomux opens straight into Search.",
-                DefaultMode::Agents => "On launch, rolomux opens straight into the agent view.",
-            }
-            .to_string(),
             SettingsRow::DormantNumbering => if state.number_dormant_sessions {
                 "Visible dormant sessions receive jump numbers (1-20)."
             } else {
@@ -127,12 +111,6 @@ impl SettingsRow {
                 "Attaching to a dormant session doesn't touch its dormant flag."
             }
             .to_string(),
-            SettingsRow::StartFocusMode => match state.start_focus_mode {
-                StartFocusMode::Remember => "The picker starts in focus mode based on how you last left it.",
-                StartFocusMode::Always => "The picker always starts in focus mode.",
-                StartFocusMode::Never => "The picker never starts in focus mode.",
-            }
-            .to_string(),
             SettingsRow::ShortcutVisibility => if state.always_show_shortcuts {
                 "Core shortcuts are always visible. Press ? for the full shortcut list."
             } else {
@@ -152,9 +130,6 @@ impl SettingsRow {
                 ColorPolicy::Static => "The border color is always the same fixed color.",
             }
             .to_string(),
-            SettingsRow::BorderPalette | SettingsRow::BorderPaletteColor(_) => {
-                "Which of the 16 terminal colors are in rotation for the border.".to_string()
-            }
             SettingsRow::ShortcutColor | SettingsRow::ShortcutColorOption(_) => {
                 "Highlight color for keys in the shortcut legend.".to_string()
             }
@@ -165,7 +140,7 @@ impl SettingsRow {
             }
             .to_string(),
             SettingsRow::Palette | SettingsRow::PaletteColor(_) => {
-                "Which of the 16 terminal colors are in rotation for new group headers.".to_string()
+                "Which terminal colors the border and new group headers pick from.".to_string()
             }
             SettingsRow::CaretStyle => format!(
                 "The inline text caret renders as {} {}.",
@@ -212,21 +187,16 @@ impl SettingsRow {
     pub fn is_changed(&self, state: &PickerState) -> bool {
         let d = Config::default();
         match self {
-            SettingsRow::DefaultMode => state.default_mode != d.default_mode,
             SettingsRow::DormantNumbering => state.number_dormant_sessions != d.number_dormant_sessions,
             SettingsRow::RememberExpanded => state.remember_expanded_sessions != d.remember_expanded_sessions,
             SettingsRow::SessionMetric => state.session_metric != d.session_metric,
             SettingsRow::ClearDormantOnAttach => state.clear_dormant_on_attach != d.clear_dormant_on_attach,
-            SettingsRow::StartFocusMode => state.start_focus_mode != d.start_focus_mode,
             SettingsRow::ShortcutVisibility => state.always_show_shortcuts != d.always_show_shortcuts,
             SettingsRow::SearchWindowNames => state.search_window_names != d.search_window_names,
             SettingsRow::InboxIcon => state.inbox_icon != d.inbox_icon,
             SettingsRow::BorderColorPolicy => {
                 state.border_color_policy != d.border_color_policy
                     || (state.border_color_policy == ColorPolicy::Static && state.border_color != d.border_color)
-            }
-            SettingsRow::BorderPalette | SettingsRow::BorderPaletteColor(_) => {
-                state.border_active_palette != d.border_active_palette
             }
             SettingsRow::ShortcutColor | SettingsRow::ShortcutColorOption(_) => state.shortcut_color != d.shortcut_color,
             SettingsRow::ColorPolicy => {
@@ -243,7 +213,7 @@ impl SettingsRow {
         }
     }
 
-    /// This row's stable 1-based jump number (1-20), or `None` for a child
+    /// This row's stable 1-based jump number (1-17), or `None` for a child
     /// row (`ShortcutColorOption`/`PaletteColor`) -- those are reached by
     /// first jumping to their parent, not directly, since there are only
     /// 20 digit slots and up to 32 possible children across both pickers.
@@ -278,23 +248,16 @@ impl PickerState {
         self.settings_ui.palette_expanded
     }
 
-    /// Whether the border-color palette checklist is currently expanded.
-    pub fn border_palette_expanded(&self) -> bool {
-        self.settings_ui.border_palette_expanded
-    }
-
     /// Whether the Shortcut highlight color picker is currently expanded.
     pub fn shortcut_color_expanded(&self) -> bool {
         self.settings_ui.shortcut_color_expanded
     }
 
-    /// The flat, ordered list of settings rows currently on screen. Three
-    /// expandable sections (Shortcut color, Border palette, Group palette)
-    /// each splice their child rows in directly below themselves while
-    /// expanded, same shape as the original Palette/PaletteColor pattern.
-    /// Border color policy has no expandable child list of its own -- like
-    /// New group color, its Static value is a single cycled swatch folded
-    /// into the row itself.
+    /// The flat, ordered list of settings rows currently on screen. Two
+    /// expandable sections (Shortcut color, Palette) each splice their child
+    /// rows in directly below themselves while expanded. Border color policy
+    /// and New group color have no child list of their own: their Static
+    /// value is a single cycled swatch folded into the row itself.
     pub fn settings_visible_rows(&self) -> Vec<SettingsRow> {
         let mut rows = Vec::new();
         for row in TOP_LEVEL_ROWS {
@@ -302,9 +265,6 @@ impl PickerState {
             match row {
                 SettingsRow::ShortcutColor if self.settings_ui.shortcut_color_expanded => {
                     rows.extend((0..ALL_NAMED_COLORS.len()).map(SettingsRow::ShortcutColorOption));
-                }
-                SettingsRow::BorderPalette if self.settings_ui.border_palette_expanded => {
-                    rows.extend((0..ALL_NAMED_COLORS.len()).map(SettingsRow::BorderPaletteColor));
                 }
                 SettingsRow::Palette if self.settings_ui.palette_expanded => {
                     rows.extend((0..ALL_NAMED_COLORS.len()).map(SettingsRow::PaletteColor));
@@ -323,16 +283,6 @@ impl PickerState {
         ALL_NAMED_COLORS
             .iter()
             .map(|name| (name.to_string(), self.active_palette.iter().any(|c| c == name)))
-            .collect()
-    }
-
-    /// All 16 named colors in fixed `ALL_NAMED_COLORS` canonical order, each
-    /// paired with whether it's currently active in `border_active_palette`.
-    /// Same shape as `settings_palette_rows`, for the border's own palette.
-    pub fn settings_border_palette_rows(&self) -> Vec<(String, bool)> {
-        ALL_NAMED_COLORS
-            .iter()
-            .map(|name| (name.to_string(), self.border_active_palette.iter().any(|c| c == name)))
             .collect()
     }
 
@@ -357,8 +307,6 @@ impl PickerState {
         self.focus_settings_row(target);
         if target == SettingsRow::Palette {
             self.expand_palette_to_first_active();
-        } else if target == SettingsRow::BorderPalette {
-            self.expand_border_palette_to_first_active();
         } else {
             self.settings_activate();
         }
@@ -399,7 +347,7 @@ impl PickerState {
         self.focus_settings_row(SettingsRow::ShortcutColorOption(idx));
     }
 
-    /// Expand the Group palette checklist with the cursor starting on the
+    /// Expand the Palette checklist with the cursor starting on the
     /// first *active* swatch in canonical order, the closest checklist
     /// analog to `expand_shortcut_color`'s "land on the current value" for
     /// a picker with no single current value. Falls back to index 0 if
@@ -409,14 +357,6 @@ impl PickerState {
         self.settings_ui.palette_expanded = true;
         let idx = self.settings_palette_rows().iter().position(|(_, active)| *active).unwrap_or(0);
         self.focus_settings_row(SettingsRow::PaletteColor(idx));
-    }
-
-    /// Expand the border-color palette checklist with the cursor starting on
-    /// the first *active* swatch, same shape as `expand_palette_to_first_active`.
-    fn expand_border_palette_to_first_active(&mut self) {
-        self.settings_ui.border_palette_expanded = true;
-        let idx = self.settings_border_palette_rows().iter().position(|(_, active)| *active).unwrap_or(0);
-        self.focus_settings_row(SettingsRow::BorderPaletteColor(idx));
     }
 
     /// Commit `idx` as the new shortcut highlight color, collapse, and
@@ -440,11 +380,6 @@ impl PickerState {
 
     fn toggle_clear_dormant_on_attach(&mut self) {
         self.clear_dormant_on_attach = !self.clear_dormant_on_attach;
-        self.dirty = true;
-    }
-
-    fn cycle_start_focus_mode(&mut self) {
-        self.start_focus_mode = self.start_focus_mode.next();
         self.dirty = true;
     }
 
@@ -495,21 +430,16 @@ impl PickerState {
         self.dirty = true;
     }
 
-    /// `h` on the current settings row: step Default Mode / Color Policy
-    /// backward, collapse an expanded section, or (from inside an expanded
+    /// `h` on the current settings row: step a cyclable
+    /// row backward, collapse an expanded section, or (from inside an expanded
     /// section's child row) cancel -- collapse without changing the value --
     /// and jump back to that section's parent row.
     pub fn settings_step_left(&mut self) {
         match self.current_settings_row() {
-            SettingsRow::DefaultMode => {
-                self.default_mode = self.default_mode.prev();
-                self.dirty = true;
-            }
             SettingsRow::DormantNumbering => self.toggle_dormant_numbering(),
             SettingsRow::RememberExpanded => self.toggle_remember_expanded_sessions(),
             SettingsRow::SessionMetric => self.cycle_session_metric(),
             SettingsRow::ClearDormantOnAttach => self.toggle_clear_dormant_on_attach(),
-            SettingsRow::StartFocusMode => self.cycle_start_focus_mode(),
             SettingsRow::ShortcutVisibility => self.toggle_always_show_shortcuts(),
             SettingsRow::SearchWindowNames => self.toggle_search_window_names(),
             SettingsRow::InboxIcon => {
@@ -523,11 +453,6 @@ impl PickerState {
             SettingsRow::BorderColorPolicy => {
                 self.border_color_policy = self.border_color_policy.prev();
                 self.dirty = true;
-            }
-            SettingsRow::BorderPalette => self.settings_ui.border_palette_expanded = false,
-            SettingsRow::BorderPaletteColor(_) => {
-                self.settings_ui.border_palette_expanded = false;
-                self.focus_settings_row(SettingsRow::BorderPalette);
             }
             SettingsRow::ShortcutColor => self.settings_ui.shortcut_color_expanded = false,
             SettingsRow::ShortcutColorOption(_) => {
@@ -551,22 +476,17 @@ impl PickerState {
         }
     }
 
-    /// `l` on the current settings row: step Default Mode / Color Policy
-    /// forward, or expand a section (Border color, Group palette). A no-op
+    /// `l` on the current settings row: step a cyclable
+    /// row forward, or expand a section (Shortcut color, Palette). A no-op
     /// on an already-expanded section's child row -- there is nothing
     /// further to expand, and selection there happens via `Enter`/`Space`
     /// (`settings_activate`), not `l`.
     pub fn settings_step_right(&mut self) {
         match self.current_settings_row() {
-            SettingsRow::DefaultMode => {
-                self.default_mode = self.default_mode.next();
-                self.dirty = true;
-            }
             SettingsRow::DormantNumbering => self.toggle_dormant_numbering(),
             SettingsRow::RememberExpanded => self.toggle_remember_expanded_sessions(),
             SettingsRow::SessionMetric => self.cycle_session_metric(),
             SettingsRow::ClearDormantOnAttach => self.toggle_clear_dormant_on_attach(),
-            SettingsRow::StartFocusMode => self.cycle_start_focus_mode(),
             SettingsRow::ShortcutVisibility => self.toggle_always_show_shortcuts(),
             SettingsRow::SearchWindowNames => self.toggle_search_window_names(),
             SettingsRow::InboxIcon => {
@@ -581,8 +501,6 @@ impl PickerState {
                 self.border_color_policy = self.border_color_policy.next();
                 self.dirty = true;
             }
-            SettingsRow::BorderPalette => self.settings_ui.border_palette_expanded = true,
-            SettingsRow::BorderPaletteColor(_) => {}
             SettingsRow::ShortcutColor => self.expand_shortcut_color(),
             SettingsRow::ShortcutColorOption(_) => {}
             SettingsRow::ColorPolicy => {
@@ -599,19 +517,17 @@ impl PickerState {
         }
     }
 
-    /// `Enter`/`Space` on the current settings row: steps Default Mode /
-    /// Color Policy forward (same as `l`), expands a collapsed color section
-    /// (same as `l`), commits the color under the cursor on an expanded
+    /// `Enter`/`Space` on the current settings row: steps a cyclable row
+    /// forward (same as `l`), expands a collapsed color section (same as
+    /// `l`), commits the color under the cursor on an expanded
     /// section's child row (radio-select: pick one, collapse), or toggles a
     /// palette color's active state (checkbox: pick many, stays expanded).
     pub fn settings_activate(&mut self) {
         match self.current_settings_row() {
-            SettingsRow::DefaultMode
-            | SettingsRow::DormantNumbering
+            SettingsRow::DormantNumbering
             | SettingsRow::RememberExpanded
             | SettingsRow::SessionMetric
             | SettingsRow::ClearDormantOnAttach
-            | SettingsRow::StartFocusMode
             | SettingsRow::ShortcutVisibility
             | SettingsRow::SearchWindowNames
             | SettingsRow::InboxIcon
@@ -627,8 +543,6 @@ impl PickerState {
             SettingsRow::ShortcutColorOption(idx) => self.select_shortcut_color(idx),
             SettingsRow::Palette => {}
             SettingsRow::PaletteColor(_) => self.settings_toggle_palette_color(),
-            SettingsRow::BorderPalette => {}
-            SettingsRow::BorderPaletteColor(_) => self.settings_toggle_border_palette_color(),
         }
     }
 
@@ -639,15 +553,6 @@ impl PickerState {
     fn current_palette_color_idx(&self) -> Option<usize> {
         match self.current_settings_row() {
             SettingsRow::PaletteColor(i) => Some(i),
-            _ => None,
-        }
-    }
-
-    /// The border-palette-checklist index under the cursor, if the cursor is
-    /// currently on a `BorderPaletteColor` row. Mirrors `current_palette_color_idx`.
-    fn current_border_palette_color_idx(&self) -> Option<usize> {
-        match self.current_settings_row() {
-            SettingsRow::BorderPaletteColor(i) => Some(i),
             _ => None,
         }
     }
@@ -672,28 +577,6 @@ impl PickerState {
         } else {
             self.active_palette.push(name.to_string());
             self.active_palette
-                .sort_by_key(|c| ALL_NAMED_COLORS.iter().position(|n| n == c).unwrap_or(usize::MAX));
-        }
-        self.dirty = true;
-    }
-
-    /// Toggle the border-palette color under the cursor active/inactive.
-    /// Mirrors `settings_toggle_palette_color`: kept in `ALL_NAMED_COLORS`
-    /// canonical order, and the last active color can never be deactivated.
-    fn settings_toggle_border_palette_color(&mut self) {
-        let idx = match self.current_border_palette_color_idx() {
-            Some(i) => i,
-            None => return,
-        };
-        let name = ALL_NAMED_COLORS[idx];
-        if self.border_active_palette.iter().any(|c| c == name) {
-            if self.border_active_palette.len() <= 1 {
-                return;
-            }
-            self.border_active_palette.retain(|c| c != name);
-        } else {
-            self.border_active_palette.push(name.to_string());
-            self.border_active_palette
                 .sort_by_key(|c| ALL_NAMED_COLORS.iter().position(|n| n == c).unwrap_or(usize::MAX));
         }
         self.dirty = true;
@@ -799,21 +682,16 @@ impl PickerState {
 
     fn reset_settings_row_to(&mut self, row: SettingsRow, d: &Config) {
         match row {
-            SettingsRow::DefaultMode => self.default_mode = d.default_mode,
             SettingsRow::DormantNumbering => self.number_dormant_sessions = d.number_dormant_sessions,
             SettingsRow::RememberExpanded => self.remember_expanded_sessions = d.remember_expanded_sessions,
             SettingsRow::SessionMetric => self.session_metric = d.session_metric,
             SettingsRow::ClearDormantOnAttach => self.clear_dormant_on_attach = d.clear_dormant_on_attach,
-            SettingsRow::StartFocusMode => self.start_focus_mode = d.start_focus_mode,
             SettingsRow::ShortcutVisibility => self.always_show_shortcuts = d.always_show_shortcuts,
             SettingsRow::SearchWindowNames => self.search_window_names = d.search_window_names,
             SettingsRow::InboxIcon => self.inbox_icon = d.inbox_icon.clone(),
             SettingsRow::BorderColorPolicy => {
                 self.border_color_policy = d.border_color_policy;
                 self.border_color = d.border_color.clone();
-            }
-            SettingsRow::BorderPalette | SettingsRow::BorderPaletteColor(_) => {
-                self.border_active_palette = d.border_active_palette.clone();
             }
             SettingsRow::ShortcutColor | SettingsRow::ShortcutColorOption(_) => {
                 self.shortcut_color = d.shortcut_color.clone();
@@ -842,7 +720,7 @@ impl PickerState {
     /// / `build_with_expanded` directly, so a mid-session rebuild (e.g. after
     /// a rename) never re-rolls the border color.
     ///
-    /// Both `Rotate` and `Random` draw only from `border_active_palette`
+    /// Both `Rotate` and `Random` draw only from `active_palette`
     /// (issue #163: previously drew from all 16 `ALL_NAMED_COLORS`, which
     /// could land on `black` and render an invisible border). The `Static`
     /// policy's `c` quick-cycle (`settings_cycle_color`) is unaffected and
@@ -851,17 +729,17 @@ impl PickerState {
     pub fn apply_border_color_policy(&mut self) {
         match self.border_color_policy {
             ColorPolicy::Rotate => {
-                if !self.border_active_palette.is_empty() {
-                    let palette = &self.border_active_palette;
+                if !self.active_palette.is_empty() {
+                    let palette = &self.active_palette;
                     let idx = palette.iter().position(|c| c == &self.border_color).unwrap_or(0);
                     self.border_color = palette[(idx + 1) % palette.len()].clone();
                     self.dirty = true;
                 }
             }
             ColorPolicy::Random => {
-                if !self.border_active_palette.is_empty() {
+                if !self.active_palette.is_empty() {
                     self.border_color = super::groups::pick_random_color(
-                        &self.border_active_palette,
+                        &self.active_palette,
                         super::groups::random_seed(),
                     );
                     self.dirty = true;
@@ -886,17 +764,10 @@ mod tests {
     }
 
     #[test]
-    fn activate_also_cycles_default_mode_forward() {
-        let mut st = settings_state();
-        st.settings_activate();
-        assert_eq!(st.default_mode, DefaultMode::Search);
-    }
-
-    #[test]
     fn activate_cannot_deactivate_the_last_active_color() {
         let mut st = settings_state();
         st.active_palette = vec!["cyan".to_string()];
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right();
         let cyan_idx = st.settings_palette_rows().iter().position(|(n, _)| n == "cyan").unwrap();
         st.settings_move_cursor(1 + cyan_idx as i32); // the only active color
@@ -907,7 +778,7 @@ mod tests {
     #[test]
     fn activate_on_a_shortcut_color_option_commits_and_collapses() {
         let mut st = settings_state();
-        st.settings_move_cursor(12); // ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right(); // expand, cursor lands on the current color (gray)
         st.settings_move_cursor(1);
         let SettingsRow::ShortcutColorOption(idx) = st.settings_visible_rows()[st.settings_cursor()] else {
@@ -917,13 +788,13 @@ mod tests {
         assert_eq!(st.shortcut_color, ALL_NAMED_COLORS[idx]);
         assert!(st.dirty);
         assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len(), "collapsed after committing");
-        assert_eq!(st.settings_cursor(), 12, "cursor returned to the ShortcutColor row");
+        assert_eq!(st.settings_cursor(), 9, "cursor returned to the ShortcutColor row");
     }
 
     #[test]
     fn activate_reactivates_an_inactive_color_at_its_canonical_position() {
         let mut st = settings_state(); // active: cyan, green, yellow, magenta, blue, red
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right();
         let black_idx = st.settings_palette_rows().iter().position(|(n, _)| n == "black").unwrap();
         st.settings_move_cursor(1 + black_idx as i32); // descend onto the "black" child row
@@ -943,7 +814,7 @@ mod tests {
     #[test]
     fn activate_toggles_a_palette_color_off() {
         let mut st = settings_state();
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right(); // expand
         let cyan_idx = st.settings_palette_rows().iter().position(|(n, _)| n == "cyan").unwrap();
         st.settings_move_cursor(1 + cyan_idx as i32); // descend onto the "cyan" child row
@@ -951,70 +822,6 @@ mod tests {
         st.settings_activate();
         assert!(!st.active_palette.contains(&"cyan".to_string()));
         assert!(st.dirty);
-    }
-
-    #[test]
-    fn border_palette_expands_and_collapses_via_step_right_and_left() {
-        let mut st = settings_state();
-        st.settings_move_cursor(9); // row 11: BorderPalette
-        assert_eq!(st.settings_visible_rows()[st.settings_cursor()], SettingsRow::BorderPalette);
-        assert!(!st.border_palette_expanded());
-        st.settings_step_right();
-        assert!(st.border_palette_expanded());
-        assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len() + 16);
-        st.settings_step_left();
-        assert!(!st.border_palette_expanded());
-        assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len());
-    }
-
-    #[test]
-    fn border_palette_activate_toggles_a_color_off() {
-        let mut st = settings_state();
-        st.settings_move_cursor(9); // BorderPalette
-        st.settings_step_right(); // expand
-        let cyan_idx = st.settings_border_palette_rows().iter().position(|(n, _)| n == "cyan").unwrap();
-        st.settings_move_cursor(1 + cyan_idx as i32);
-        assert_eq!(st.settings_border_palette_rows()[cyan_idx], ("cyan".to_string(), true));
-        st.settings_activate();
-        assert!(!st.border_active_palette.contains(&"cyan".to_string()));
-        assert!(st.dirty);
-    }
-
-    #[test]
-    fn border_palette_activate_cannot_deactivate_the_last_active_color() {
-        let mut st = settings_state();
-        st.border_active_palette = vec!["cyan".to_string()];
-        st.settings_move_cursor(9); // BorderPalette
-        st.settings_step_right();
-        let cyan_idx = st.settings_border_palette_rows().iter().position(|(n, _)| n == "cyan").unwrap();
-        st.settings_move_cursor(1 + cyan_idx as i32);
-        st.settings_activate();
-        assert_eq!(st.border_active_palette, vec!["cyan".to_string()], "guard: last active color stays");
-    }
-
-    #[test]
-    fn settings_jump_on_border_palette_expands_to_the_first_active_swatch() {
-        let mut st = settings_state(); // default border_active_palette: cyan, green, yellow, magenta, blue, red
-        st.settings_jump(10); // BorderPalette
-        assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len() + 16, "expanded");
-        let SettingsRow::BorderPaletteColor(idx) = st.settings_visible_rows()[st.settings_cursor()] else {
-            panic!("expected cursor to land on a BorderPaletteColor row");
-        };
-        assert_eq!(ALL_NAMED_COLORS[idx], "red", "the first active color in canonical ALL_NAMED_COLORS order");
-        assert!(st.settings_border_palette_rows()[idx].1, "landed row is actually active");
-    }
-
-    #[test]
-    fn border_palette_color_description_matches_border_palette() {
-        let st = settings_state();
-        assert_eq!(
-            SettingsRow::BorderPaletteColor(0).description(&st),
-            SettingsRow::BorderPalette.description(&st)
-        );
-        assert_eq!(
-            SettingsRow::BorderPalette.description(&st),
-            "Which of the 16 terminal colors are in rotation for the border."
-        );
     }
 
     #[test]
@@ -1035,7 +842,7 @@ mod tests {
     #[test]
     fn shortcut_color_expands_and_collapses_via_step_right_and_left() {
         let mut st = settings_state();
-        st.settings_move_cursor(12); // row 14: ShortcutColor
+        st.settings_move_cursor(9); // ShortcutColor
         st.settings_step_right();
         assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len() + 16);
         assert_eq!(
@@ -1045,15 +852,15 @@ mod tests {
         );
         st.settings_step_left();
         assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len());
-        assert_eq!(st.settings_cursor(), 12, "cursor returned to the ShortcutColor row");
+        assert_eq!(st.settings_cursor(), 9, "cursor returned to the ShortcutColor row");
     }
 
     #[test]
     fn c_key_is_a_noop_off_a_color_row() {
         let mut st = settings_state();
-        st.settings_move_cursor(10); // ColorPolicy
+        st.settings_move_cursor(7); // ColorPolicy
         st.settings_step_right(); st.settings_step_right(); // -> Static
-        st.settings_move_cursor(-11); // back to DefaultMode row
+        st.settings_move_cursor(-8); // back to the first row
         st.settings_cycle_color();
         assert_eq!(st.static_color, "cyan", "cursor must be on a color row");
     }
@@ -1061,7 +868,7 @@ mod tests {
     #[test]
     fn c_key_only_cycles_static_color_when_policy_is_static() {
         let mut st = settings_state();
-        st.settings_move_cursor(10); // ColorPolicy row, policy still Rotate
+        st.settings_move_cursor(7); // ColorPolicy row, policy still Rotate
         st.settings_cycle_color();
         assert_eq!(st.static_color, "cyan", "no-op: policy is not Static");
 
@@ -1079,7 +886,7 @@ mod tests {
     #[test]
     fn c_key_only_cycles_border_color_when_policy_is_static() {
         let mut st = settings_state();
-        st.settings_move_cursor(8); // BorderColorPolicy row, policy already Static (the default)
+        st.settings_move_cursor(6); // BorderColorPolicy row, policy already Static (the default)
         st.settings_cycle_color();
         assert_eq!(st.border_color, "yellow", "green -> yellow, next in ALL_NAMED_COLORS");
         assert!(st.dirty);
@@ -1094,7 +901,7 @@ mod tests {
     #[test]
     fn c_key_quick_cycles_shortcut_color_without_expanding() {
         let mut st = settings_state();
-        st.settings_move_cursor(12); // ShortcutColor, collapsed
+        st.settings_move_cursor(9); // ShortcutColor, collapsed
         st.settings_cycle_color();
         assert_eq!(st.shortcut_color, "darkgray", "gray -> darkgray, next in ALL_NAMED_COLORS");
         assert!(st.dirty);
@@ -1110,7 +917,7 @@ mod tests {
     #[test]
     fn h_and_l_cycle_inbox_icon_forward_and_backward_with_wraparound() {
         let mut st = settings_state();
-        st.settings_move_cursor(13); // InboxIcon
+        st.settings_move_cursor(10); // InboxIcon
         assert_eq!(st.settings_visible_rows()[st.settings_cursor()], SettingsRow::InboxIcon);
         st.settings_step_right();
         assert_eq!(st.inbox_icon, "☆", "steps to the second curated glyph");
@@ -1126,7 +933,7 @@ mod tests {
     #[test]
     fn enter_on_inbox_icon_row_steps_forward_same_as_l() {
         let mut st = settings_state();
-        st.settings_move_cursor(13);
+        st.settings_move_cursor(10);
         st.settings_activate();
         assert_eq!(st.inbox_icon, "☆");
     }
@@ -1142,29 +949,9 @@ mod tests {
     }
 
     #[test]
-    fn expanding_and_collapsing_palette_still_refocuses_correctly_with_other_sections_expanded() {
-        // Regression guard for the dynamic collapse-cursor refactor: Palette's
-        // own index is no longer fixed once Border palette can also expand
-        // above it. (Border color policy never expands either -- like New group color,
-        // its Static value is a single cycled swatch folded into the row
-        // itself, not an expandable child list.)
-        let mut st = settings_state();
-        st.settings_move_cursor(9); // BorderPalette
-        st.settings_step_right(); // expand BorderPalette: 16 rows now sit between it and ColorPolicy/Palette
-        st.settings_step_left(); // collapse BorderPalette again, back to the 18-row layout
-        assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len());
-        st.settings_move_cursor(2); // BorderPalette(9) -> Palette(11)
-        assert_eq!(st.settings_visible_rows()[st.settings_cursor()], SettingsRow::Palette);
-        st.settings_step_right(); // expand Palette
-        st.settings_move_cursor(1); // first PaletteColor child
-        st.settings_step_left(); // collapse
-        assert_eq!(st.settings_cursor(), 11, "Palette collapse still lands on index 11");
-    }
-
-    #[test]
     fn palette_expands_and_collapses_via_step_right_and_left() {
         let mut st = settings_state();
-        st.settings_move_cursor(11); // row 13: Palette
+        st.settings_move_cursor(8); // Palette
         assert!(!st.palette_expanded());
         st.settings_step_right();
         assert!(st.palette_expanded());
@@ -1177,7 +964,7 @@ mod tests {
     #[test]
     fn settings_cycles_session_metric_through_all_three_states() {
         let mut st = settings_state();
-        st.settings_move_cursor(3); // SessionMetric
+        st.settings_move_cursor(2); // SessionMetric
         assert_eq!(st.session_metric, SessionMetric::Recency);
         st.settings_step_right();
         assert_eq!(st.session_metric, SessionMetric::Age);
@@ -1187,23 +974,6 @@ mod tests {
         assert_eq!(st.session_metric, SessionMetric::Recency, "wraps back via next()");
         st.settings_activate();
         assert_eq!(st.session_metric, SessionMetric::Age);
-        assert!(st.dirty);
-    }
-
-    #[test]
-    fn settings_cycles_start_focus_mode_through_all_three_states() {
-        let mut st = settings_state();
-        st.settings_move_cursor(5); // StartFocusMode
-        assert_eq!(st.current_settings_row(), SettingsRow::StartFocusMode);
-        assert_eq!(st.start_focus_mode, StartFocusMode::Remember);
-        st.settings_step_right();
-        assert_eq!(st.start_focus_mode, StartFocusMode::Always);
-        st.settings_step_right();
-        assert_eq!(st.start_focus_mode, StartFocusMode::Never);
-        st.settings_step_left(); // h also advances a 3-state cycle, same as l
-        assert_eq!(st.start_focus_mode, StartFocusMode::Remember, "wraps back via next()");
-        st.settings_activate();
-        assert_eq!(st.start_focus_mode, StartFocusMode::Always);
         assert!(st.dirty);
     }
 
@@ -1242,7 +1012,7 @@ mod tests {
     fn settings_step_left_and_right_toggle_always_show_shortcuts() {
         let mut st = settings_state();
         assert!(st.always_show_shortcuts);
-        st.settings_move_cursor(6); // ShortcutVisibility row (after StartFocusMode)
+        st.settings_move_cursor(4); // ShortcutVisibility row
         assert_eq!(st.current_settings_row(), SettingsRow::ShortcutVisibility);
         st.settings_step_right();
         assert!(!st.always_show_shortcuts);
@@ -1256,7 +1026,7 @@ mod tests {
     #[test]
     fn settings_toggle_dormant_numbering_in_either_direction() {
         let mut st = settings_state();
-        st.settings_move_cursor(1); // DormantNumbering
+        st.settings_move_cursor(0); // DormantNumbering
         assert!(st.number_dormant_sessions);
         st.settings_step_right();
         assert!(!st.number_dormant_sessions);
@@ -1270,7 +1040,7 @@ mod tests {
     #[test]
     fn settings_toggle_remember_expanded_in_either_direction() {
         let mut st = settings_state();
-        st.settings_move_cursor(2); // RememberExpanded
+        st.settings_move_cursor(1); // RememberExpanded
         assert!(!st.remember_expanded_sessions);
         st.settings_step_right();
         assert!(st.remember_expanded_sessions);
@@ -1284,7 +1054,7 @@ mod tests {
     #[test]
     fn settings_cycles_caret_style_through_all_three_states() {
         let mut st = settings_state();
-        st.settings_move_cursor(14); // CaretStyle
+        st.settings_move_cursor(11); // CaretStyle
         assert_eq!(st.current_settings_row(), SettingsRow::CaretStyle);
         assert_eq!(st.caret_style, CaretStyle::Bar);
         st.settings_step_right();
@@ -1301,7 +1071,7 @@ mod tests {
     #[test]
     fn settings_toggle_caret_blink_in_either_direction() {
         let mut st = settings_state();
-        st.settings_move_cursor(15); // CaretBlink
+        st.settings_move_cursor(12); // CaretBlink
         assert_eq!(st.current_settings_row(), SettingsRow::CaretBlink);
         assert!(!st.caret_blink);
         st.settings_step_right();
@@ -1314,27 +1084,24 @@ mod tests {
     }
 
     #[test]
-    fn caret_style_and_blink_have_jump_numbers_fifteen_and_sixteen() {
-        assert_eq!(SettingsRow::CaretStyle.jump_number(), Some(15));
-        assert_eq!(SettingsRow::CaretBlink.jump_number(), Some(16));
+    fn caret_style_and_blink_have_jump_numbers_twelve_and_thirteen() {
+        assert_eq!(SettingsRow::CaretStyle.jump_number(), Some(12));
+        assert_eq!(SettingsRow::CaretBlink.jump_number(), Some(13));
     }
 
     #[test]
-    fn settings_visible_rows_collapsed_shows_twenty_rows_in_order() {
+    fn settings_visible_rows_collapsed_shows_seventeen_rows_in_order() {
         let st = settings_state();
         assert_eq!(
             st.settings_visible_rows(),
             vec![
-                SettingsRow::DefaultMode,
                 SettingsRow::DormantNumbering,
                 SettingsRow::RememberExpanded,
                 SettingsRow::SessionMetric,
                 SettingsRow::ClearDormantOnAttach,
-                SettingsRow::StartFocusMode,
                 SettingsRow::ShortcutVisibility,
                 SettingsRow::SearchWindowNames,
                 SettingsRow::BorderColorPolicy,
-                SettingsRow::BorderPalette,
                 SettingsRow::ColorPolicy,
                 SettingsRow::Palette,
                 SettingsRow::ShortcutColor,
@@ -1350,31 +1117,29 @@ mod tests {
     }
 
     #[test]
-    fn jump_number_assigns_one_through_twenty_to_top_level_rows_in_order() {
-        assert_eq!(SettingsRow::DefaultMode.jump_number(), Some(1));
-        assert_eq!(SettingsRow::DormantNumbering.jump_number(), Some(2));
-        assert_eq!(SettingsRow::SearchWindowNames.jump_number(), Some(8));
-        assert_eq!(SettingsRow::BorderColorPolicy.jump_number(), Some(9));
-        assert_eq!(SettingsRow::BorderPalette.jump_number(), Some(10));
-        assert_eq!(SettingsRow::ColorPolicy.jump_number(), Some(11));
-        assert_eq!(SettingsRow::Palette.jump_number(), Some(12));
-        assert_eq!(SettingsRow::ShortcutColor.jump_number(), Some(13));
-        assert_eq!(SettingsRow::InboxIcon.jump_number(), Some(14));
-        assert_eq!(SettingsRow::CaretStyle.jump_number(), Some(15));
-        assert_eq!(SettingsRow::CaretBlink.jump_number(), Some(16));
+    fn jump_number_assigns_one_through_seventeen_to_top_level_rows_in_order() {
+        assert_eq!(SettingsRow::DormantNumbering.jump_number(), Some(1));
+        assert_eq!(SettingsRow::SearchWindowNames.jump_number(), Some(6));
+        assert_eq!(SettingsRow::BorderColorPolicy.jump_number(), Some(7));
+        assert_eq!(SettingsRow::ColorPolicy.jump_number(), Some(8));
+        assert_eq!(SettingsRow::Palette.jump_number(), Some(9));
+        assert_eq!(SettingsRow::ShortcutColor.jump_number(), Some(10));
+        assert_eq!(SettingsRow::InboxIcon.jump_number(), Some(11));
+        assert_eq!(SettingsRow::CaretStyle.jump_number(), Some(12));
+        assert_eq!(SettingsRow::CaretBlink.jump_number(), Some(13));
     }
 
     #[test]
     fn agent_badges_takes_the_jump_number_after_background_badge() {
-        assert_eq!(SettingsRow::BackgroundBadge.jump_number(), Some(17));
-        assert_eq!(SettingsRow::AgentBadges.jump_number(), Some(18));
+        assert_eq!(SettingsRow::BackgroundBadge.jump_number(), Some(14));
+        assert_eq!(SettingsRow::AgentBadges.jump_number(), Some(15));
     }
 
     #[test]
     fn auto_refresh_is_the_last_row_and_toggles() {
         let mut st = settings_state();
-        assert_eq!(SettingsRow::AgentAutoRefresh.jump_number(), Some(19));
-        st.settings_move_cursor(18);
+        assert_eq!(SettingsRow::AgentAutoRefresh.jump_number(), Some(16));
+        st.settings_move_cursor(15);
         assert_eq!(st.current_settings_row(), SettingsRow::AgentAutoRefresh);
         assert!(st.agent_auto_refresh);
         st.settings_activate();
@@ -1385,7 +1150,7 @@ mod tests {
     #[test]
     fn stale_after_cycles_forward_and_back_and_resets() {
         let mut st = settings_state();
-        st.settings_move_cursor(19);
+        st.settings_move_cursor(16);
         assert_eq!(st.current_settings_row(), SettingsRow::StaleAfter);
         assert_eq!(st.stale_after_hours, 0);
         for expected in [1, 3, 6, 12, 24, 0] {
@@ -1411,7 +1176,7 @@ mod tests {
     #[test]
     fn agent_badges_toggles_with_h_l_and_enter_and_resets() {
         let mut st = settings_state();
-        st.settings_move_cursor(17);
+        st.settings_move_cursor(14);
         assert_eq!(st.current_settings_row(), SettingsRow::AgentBadges);
         assert!(st.agent_badges);
         st.settings_step_right();
@@ -1425,7 +1190,7 @@ mod tests {
     #[test]
     fn h_and_l_cycle_background_badge_with_wraparound() {
         let mut st = settings_state();
-        st.settings_move_cursor(16);
+        st.settings_move_cursor(13);
         assert_eq!(st.current_settings_row(), SettingsRow::BackgroundBadge);
         assert_eq!(st.background_badge, "↻");
         st.settings_step_right();
@@ -1443,7 +1208,6 @@ mod tests {
     fn jump_number_is_none_for_child_rows() {
         assert_eq!(SettingsRow::PaletteColor(0).jump_number(), None);
         assert_eq!(SettingsRow::ShortcutColorOption(3).jump_number(), None);
-        assert_eq!(SettingsRow::BorderPaletteColor(0).jump_number(), None);
     }
 
     #[test]
@@ -1472,7 +1236,7 @@ mod tests {
     #[test]
     fn static_color_persists_across_policy_switches() {
         let mut st = settings_state();
-        st.settings_move_cursor(10); // ColorPolicy
+        st.settings_move_cursor(7); // ColorPolicy
         st.settings_step_right(); st.settings_step_right(); // -> Static
         st.settings_cycle_color(); // cyan -> gray
         assert_eq!(st.static_color, "gray");
@@ -1485,7 +1249,7 @@ mod tests {
     #[test]
     fn step_cycles_color_policy_forward_and_backward() {
         let mut st = settings_state();
-        st.settings_move_cursor(10); // row 12: ColorPolicy
+        st.settings_move_cursor(7); // ColorPolicy
         assert_eq!(st.new_group_color_policy, ColorPolicy::Rotate);
         st.settings_step_right();
         assert_eq!(st.new_group_color_policy, ColorPolicy::Random);
@@ -1498,36 +1262,21 @@ mod tests {
     }
 
     #[test]
-    fn step_cycles_default_mode_in_either_direction() {
-        let mut st = settings_state(); // cursor on row 0, DefaultMode
-        assert_eq!(st.default_mode, DefaultMode::Picker);
-        st.settings_step_right();
-        assert_eq!(st.default_mode, DefaultMode::Search);
-        st.settings_step_right();
-        assert_eq!(st.default_mode, DefaultMode::Agents);
-        st.settings_step_right();
-        assert_eq!(st.default_mode, DefaultMode::Picker, "wraps forward");
-        st.settings_step_left();
-        assert_eq!(st.default_mode, DefaultMode::Agents, "h steps back and wraps");
-        assert!(st.dirty);
-    }
-
-    #[test]
     fn step_left_on_a_palette_color_row_collapses_and_refocuses_the_parent() {
         let mut st = settings_state();
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right(); // expand
         st.settings_move_cursor(1); // onto the first PaletteColor child
         assert_eq!(st.settings_visible_rows()[st.settings_cursor()], SettingsRow::PaletteColor(0));
         st.settings_step_left();
         assert!(!st.palette_expanded());
-        assert_eq!(st.settings_cursor(), 11, "cursor returns to the Palette row");
+        assert_eq!(st.settings_cursor(), 8, "cursor returns to the Palette row");
     }
 
     #[test]
     fn toggling_a_color_never_reorders_the_checklist() {
         let mut st = settings_state();
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_step_right(); // expand
         let before: Vec<String> =
             st.settings_palette_rows().into_iter().map(|(n, _)| n).collect();
@@ -1536,27 +1285,6 @@ mod tests {
         st.settings_activate(); // toggle cyan off
         let after: Vec<String> = st.settings_palette_rows().into_iter().map(|(n, _)| n).collect();
         assert_eq!(before, after, "deactivating a color must not move any row");
-    }
-
-    #[test]
-    fn settings_row_description_reflects_default_mode() {
-        let mut st = settings_state();
-        assert_eq!(SettingsRow::DefaultMode.description(&st), "On launch, rolomux opens in Picker mode.");
-        st.default_mode = DefaultMode::Search;
-        assert_eq!(SettingsRow::DefaultMode.description(&st), "On launch, rolomux opens straight into Search.");
-    }
-
-    #[test]
-    fn settings_row_description_reflects_start_focus_mode() {
-        let mut st = settings_state();
-        assert_eq!(
-            SettingsRow::StartFocusMode.description(&st),
-            "The picker starts in focus mode based on how you last left it."
-        );
-        st.start_focus_mode = StartFocusMode::Always;
-        assert_eq!(SettingsRow::StartFocusMode.description(&st), "The picker always starts in focus mode.");
-        st.start_focus_mode = StartFocusMode::Never;
-        assert_eq!(SettingsRow::StartFocusMode.description(&st), "The picker never starts in focus mode.");
     }
 
     #[test]
@@ -1713,29 +1441,39 @@ mod tests {
     }
 
     #[test]
-    fn apply_border_color_policy_steps_forward_under_rotate_within_the_border_palette() {
-        let mut st = grouped_state(); // default border_active_palette: cyan, green, yellow, magenta, blue, red, white
+    fn border_rotate_draws_from_the_shared_palette() {
+        let mut st = grouped_state();
+        st.active_palette = vec!["red".into(), "blue".into()];
         st.border_color_policy = ColorPolicy::Rotate;
-        st.border_color = "white".to_string(); // last entry in the default border palette
+        st.border_color = "red".into();
+        st.apply_border_color_policy();
+        assert_eq!(st.border_color, "blue");
+    }
+
+    #[test]
+    fn apply_border_color_policy_steps_forward_under_rotate_within_the_active_palette() {
+        let mut st = grouped_state();
+        st.border_color_policy = ColorPolicy::Rotate;
+        st.border_color = st.active_palette.last().unwrap().clone();
         st.dirty = false;
         st.apply_border_color_policy();
         assert_eq!(
             st.border_color, "cyan",
-            "wraps to the first color in border_active_palette, not ALL_NAMED_COLORS"
+            "wraps to the first color in active_palette, not ALL_NAMED_COLORS"
         );
         assert!(st.dirty);
     }
 
     #[test]
-    fn apply_border_color_policy_picks_from_the_border_palette_under_random() {
+    fn apply_border_color_policy_picks_from_the_active_palette_under_random() {
         let mut st = grouped_state();
         st.border_color_policy = ColorPolicy::Random;
         st.border_color = "green".to_string();
         st.dirty = false;
         st.apply_border_color_policy();
         assert!(
-            st.border_active_palette.contains(&st.border_color),
-            "expected a color from border_active_palette, got {}",
+            st.active_palette.contains(&st.border_color),
+            "expected a color from active_palette, got {}",
             st.border_color
         );
         assert!(st.dirty);
@@ -1744,7 +1482,7 @@ mod tests {
     #[test]
     fn apply_border_color_policy_never_picks_black_by_default() {
         // Regression guard for issue #163: black must not be reachable via
-        // Rotate or Random with the default border_active_palette.
+        // Rotate or Random with the default active_palette.
         let mut st = grouped_state();
         st.border_color_policy = ColorPolicy::Rotate;
         for _ in 0..20 {
@@ -1759,10 +1497,10 @@ mod tests {
     }
 
     #[test]
-    fn apply_border_color_policy_rotate_is_a_guarded_noop_on_an_empty_border_palette() {
+    fn apply_border_color_policy_rotate_is_a_guarded_noop_on_an_empty_active_palette() {
         let mut st = grouped_state();
         st.border_color_policy = ColorPolicy::Rotate;
-        st.border_active_palette = vec![];
+        st.active_palette = vec![];
         st.border_color = "green".to_string();
         st.dirty = false;
         st.apply_border_color_policy();
@@ -1771,10 +1509,10 @@ mod tests {
     }
 
     #[test]
-    fn apply_border_color_policy_random_is_a_guarded_noop_on_an_empty_border_palette() {
+    fn apply_border_color_policy_random_is_a_guarded_noop_on_an_empty_active_palette() {
         let mut st = grouped_state();
         st.border_color_policy = ColorPolicy::Random;
-        st.border_active_palette = vec![];
+        st.active_palette = vec![];
         st.border_color = "green".to_string();
         st.dirty = false;
         st.apply_border_color_policy();
@@ -1814,7 +1552,7 @@ mod tests {
     #[test]
     fn settings_jump_moves_cursor_and_toggles_an_ordinary_row() {
         let mut st = settings_state();
-        st.settings_jump(2); // DormantNumbering
+        st.settings_jump(1); // DormantNumbering
         assert_eq!(st.settings_visible_rows()[st.settings_cursor()], SettingsRow::DormantNumbering);
         assert!(!st.number_dormant_sessions, "digit press also flips the value, like pressing Enter would");
         assert!(st.dirty);
@@ -1833,7 +1571,7 @@ mod tests {
     #[test]
     fn settings_jump_on_shortcut_color_expands_to_the_current_selection() {
         let mut st = settings_state();
-        st.settings_jump(13); // ShortcutColor
+        st.settings_jump(10); // ShortcutColor
         assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len() + 16, "expanded");
         let SettingsRow::ShortcutColorOption(idx) = st.settings_visible_rows()[st.settings_cursor()] else {
             panic!("expected cursor to land on a ShortcutColorOption row");
@@ -1844,7 +1582,7 @@ mod tests {
     #[test]
     fn settings_jump_on_palette_expands_to_the_first_active_swatch() {
         let mut st = settings_state(); // default active_palette: cyan, green, yellow, magenta, blue, red
-        st.settings_jump(12); // Palette
+        st.settings_jump(9); // Palette
         assert_eq!(st.settings_visible_rows().len(), TOP_LEVEL_ROWS.len() + 16, "expanded");
         let SettingsRow::PaletteColor(idx) = st.settings_visible_rows()[st.settings_cursor()] else {
             panic!("expected cursor to land on a PaletteColor row");
@@ -1860,7 +1598,7 @@ mod tests {
         // already does on the Palette row (which stays a no-op, see
         // settings_activate's `SettingsRow::Palette => {}` arm).
         let mut st = settings_state();
-        st.settings_move_cursor(11); // Palette
+        st.settings_move_cursor(8); // Palette
         st.settings_activate();
         assert!(!st.palette_expanded(), "plain Enter on Palette is still a no-op");
     }
@@ -1876,10 +1614,9 @@ mod tests {
     #[test]
     fn a_toggled_row_reads_as_changed_and_its_neighbors_do_not() {
         let mut st = settings_state();
-        st.settings_move_cursor(1); // DormantNumbering
+        st.settings_move_cursor(0); // DormantNumbering
         st.settings_activate();
         assert!(SettingsRow::DormantNumbering.is_changed(&st));
-        assert!(!SettingsRow::DefaultMode.is_changed(&st));
         assert!(!SettingsRow::RememberExpanded.is_changed(&st));
     }
 
@@ -1909,7 +1646,6 @@ mod tests {
         st.active_palette.retain(|c| c != "cyan");
         assert!(SettingsRow::Palette.is_changed(&st));
         assert!(SettingsRow::PaletteColor(0).is_changed(&st));
-        assert!(!SettingsRow::BorderPalette.is_changed(&st));
     }
 
     #[test]
@@ -1917,7 +1653,7 @@ mod tests {
         let mut st = settings_state();
         st.new_group_color_policy = ColorPolicy::Static;
         st.static_color = "white".to_string();
-        st.settings_jump(11); // ColorPolicy (jump also cycles it; reset should undo everything)
+        st.settings_jump(8); // ColorPolicy (jump also cycles it; reset should undo everything)
         st.dirty = false;
         st.settings_reset_row();
         let d = Config::default();
@@ -1932,7 +1668,7 @@ mod tests {
         let mut st = settings_state();
         st.caret_blink = true;
         st.number_dormant_sessions = false;
-        st.settings_move_cursor(1); // DormantNumbering
+        st.settings_move_cursor(0); // DormantNumbering
         st.settings_reset_row();
         assert!(st.number_dormant_sessions);
         assert!(st.caret_blink, "an unrelated changed setting is untouched");
@@ -1942,7 +1678,7 @@ mod tests {
     fn reset_row_on_a_palette_swatch_resets_the_whole_palette() {
         let mut st = settings_state();
         st.active_palette = vec!["white".to_string()];
-        st.settings_jump(12); // Palette, expands onto the first active swatch
+        st.settings_jump(9); // Palette, expands onto the first active swatch
         assert!(matches!(st.current_settings_row(), SettingsRow::PaletteColor(_)));
         st.settings_reset_row();
         assert_eq!(st.active_palette, Config::default().active_palette);
@@ -1965,9 +1701,8 @@ mod tests {
     #[test]
     fn reset_all_restores_every_setting_but_not_session_state() {
         let mut st = settings_state();
-        st.default_mode = DefaultMode::Search;
         st.inbox_icon = "★".to_string();
-        st.border_active_palette = vec!["red".to_string()];
+        st.active_palette = vec!["red".to_string()];
         st.shortcut_color = "red".to_string();
         st.groups.push(Group { name: "WORK".into(), members: vec!["a".into()], color: String::new(), inbox: false });
         let groups_before = st.groups.clone();

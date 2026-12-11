@@ -20,12 +20,11 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
     // Computed once: PaletteColor rows below index into this instead of
     // rebuilding the 16-entry palette Vec on every iteration.
     let palette_entries = state.settings_palette_rows();
-    let border_palette_entries = state.settings_border_palette_rows();
     let mut items: Vec<ListItem> = Vec::new();
     let mut selected_line: Option<usize> = None;
     for (i, row) in rows.iter().enumerate() {
         match row {
-            SettingsRow::DefaultMode => push_settings_section_header(&mut items, "BEHAVIOR", Color::Blue, list_area.width),
+            SettingsRow::DormantNumbering => push_settings_section_header(&mut items, "BEHAVIOR", Color::Blue, list_area.width),
             SettingsRow::BorderColorPolicy => push_settings_section_header(&mut items, "COLORS", Color::Magenta, list_area.width),
             SettingsRow::InboxIcon => push_settings_section_header(&mut items, "APPEARANCE", Color::Green, list_area.width),
             _ => {}
@@ -38,14 +37,6 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
         let changed = row.is_changed(state);
         let value = |text: &str| vec![Span::raw(text.to_string())];
         let line = match row {
-            SettingsRow::DefaultMode => settings_row_line(
-                *row,
-                "Default mode",
-                value(default_mode_label(state.default_mode)),
-                changed,
-                selected,
-                width,
-            ),
             SettingsRow::DormantNumbering => settings_row_line(
                 *row,
                 "Number dormant sessions",
@@ -74,14 +65,6 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
                 *row,
                 "Clear dormant on attach",
                 value(clear_dormant_on_attach_label(state.clear_dormant_on_attach)),
-                changed,
-                selected,
-                width,
-            ),
-            SettingsRow::StartFocusMode => settings_row_line(
-                *row,
-                "Start in focus mode",
-                value(start_focus_mode_label(state.start_focus_mode)),
                 changed,
                 selected,
                 width,
@@ -116,18 +99,6 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
                 selected,
                 width,
             ),
-            SettingsRow::BorderPalette => settings_row_line(
-                *row,
-                &expandable_label("Border palette", state.border_palette_expanded()),
-                value(&active_count_label(state.border_active_palette.len())),
-                changed,
-                selected,
-                width,
-            ),
-            SettingsRow::BorderPaletteColor(idx) => {
-                let (name, active) = &border_palette_entries[*idx];
-                settings_checkbox_line(name, *active, selected)
-            }
             SettingsRow::ShortcutColor => settings_row_line(
                 *row,
                 &expandable_label("Shortcut highlight color", state.shortcut_color_expanded()),
@@ -152,7 +123,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::Palette => settings_row_line(
                 *row,
-                &expandable_label("Group palette", state.palette_expanded()),
+                &expandable_label("Palette", state.palette_expanded()),
                 value(&active_count_label(state.active_palette.len())),
                 changed,
                 selected,
@@ -191,11 +162,9 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             }
         };
         let dim_unused_palette = match row {
-            SettingsRow::BorderPalette | SettingsRow::BorderPaletteColor(_) => {
-                state.border_color_policy == ColorPolicy::Static
-            }
             SettingsRow::Palette | SettingsRow::PaletteColor(_) => {
-                state.new_group_color_policy == ColorPolicy::Static
+                state.border_color_policy == ColorPolicy::Static
+                    && state.new_group_color_policy == ColorPolicy::Static
             }
             _ => false,
         };
@@ -243,8 +212,8 @@ fn description_line(text: &str, key_color: Color) -> Line<'static> {
 }
 
 /// Dim a palette row (and its expanded swatch children) while the palette
-/// it belongs to has no effect: `BorderPalette` when Border color is Static,
-/// `Palette` when New group color is Static. Same `Modifier::DIM`-under-spans
+/// it belongs to has no effect: `Palette` when both Border color and New
+/// group color are Static. Same `Modifier::DIM`-under-spans
 /// technique as `ui::recede`, applied here instead of reusing that function
 /// since its doc is specific to group-altitude fade, a different concept.
 fn dim_when(item: ListItem<'static>, dim: bool) -> ListItem<'static> {
@@ -265,7 +234,7 @@ fn gutter_span() -> Span<'static> {
 
 /// The 2-character jump-number label for a top-level row (reusing the
 /// session list's `⌥N` glyph via `jump_label`), or a blank placeholder for
-/// a child row that has none. Settings always has rows 11-15 on screen, so
+/// a child row that has none. Settings always has rows 11-17 on screen, so
 /// unlike the session list's `wide_numbering` flag this padding is
 /// unconditional here -- there's no narrower case to optimize for.
 fn settings_number_span(row: SettingsRow, selected: bool) -> Vec<Span<'static>> {
@@ -389,14 +358,6 @@ fn settings_color_option_line(name: &str, current: &str, selected: bool) -> Line
     ])
 }
 
-fn default_mode_label(m: DefaultMode) -> &'static str {
-    match m {
-        DefaultMode::Picker => "Picker",
-        DefaultMode::Search => "Search",
-        DefaultMode::Agents => "Agents",
-    }
-}
-
 fn dormant_numbering_label(number_dormant_sessions: bool) -> &'static str {
     if number_dormant_sessions { "On" } else { "Off" }
 }
@@ -419,14 +380,6 @@ fn remember_expanded_label(remember_expanded_sessions: bool) -> &'static str {
 
 fn clear_dormant_on_attach_label(clear_dormant_on_attach: bool) -> &'static str {
     if clear_dormant_on_attach { "On" } else { "Off" }
-}
-
-fn start_focus_mode_label(m: StartFocusMode) -> &'static str {
-    match m {
-        StartFocusMode::Remember => "Remember",
-        StartFocusMode::Always => "Always",
-        StartFocusMode::Never => "Never",
-    }
 }
 
 fn color_policy_label(p: ColorPolicy) -> &'static str {
@@ -457,13 +410,6 @@ mod tests {
         let mut items: Vec<ListItem> = Vec::new();
         push_settings_section_header(&mut items, "BEHAVIOR", Color::Blue, 40);
         assert_eq!(items.len(), 1, "no blank spacer should precede the very first header");
-    }
-
-    #[test]
-    fn start_focus_mode_label_covers_all_three_states() {
-        assert_eq!(start_focus_mode_label(StartFocusMode::Remember), "Remember");
-        assert_eq!(start_focus_mode_label(StartFocusMode::Always), "Always");
-        assert_eq!(start_focus_mode_label(StartFocusMode::Never), "Never");
     }
 
     #[test]
@@ -509,10 +455,10 @@ mod tests {
 
     #[test]
     fn settings_row_line_pushes_the_value_flush_right_with_one_cell_of_padding() {
-        let line = settings_row_line(SettingsRow::DefaultMode, "Default mode", vec![Span::raw("Picker")], false, false, 40);
+        let line = settings_row_line(SettingsRow::DormantNumbering, "Number dormant sessions", vec![Span::raw("Picker")], false, false, 40);
         let text = rendered(&line);
         assert_eq!(line.width(), 39, "fills the row except the trailing padding cell");
-        let left = "\u{2502}1  Default mode";
+        let left = "\u{2502}1  Number dormant sessions";
         let gap = 39 - left.chars().count() - "Picker".len();
         assert_eq!(text, format!("{left}{}Picker", " ".repeat(gap)));
     }
@@ -552,17 +498,17 @@ mod tests {
     }
 
     #[test]
-    fn draw_settings_shows_border_palette_row_with_active_count() {
+    fn draw_settings_shows_palette_row_with_active_count() {
         let line = settings_row_line(
-            SettingsRow::BorderPalette,
-            &expandable_label("Border palette", false),
+            SettingsRow::Palette,
+            &expandable_label("Palette", false),
             vec![Span::raw(active_count_label(6))],
             false,
             false,
             60,
         );
         let text = rendered(&line);
-        assert!(text.contains("\u{25b8} Border palette"));
+        assert!(text.contains("\u{25b8} Palette"));
         assert!(text.ends_with("6 active"));
     }
 }

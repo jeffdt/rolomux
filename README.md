@@ -148,7 +148,7 @@ While searching, section headers and jump numbers (sessions 1-20) are still hidd
 If focus mode is on, search results exclude dormant sessions, and the footer shows how many are currently hidden.
 Turn on the **Search window names** setting to match window names too.
 
-`rolomux --search` opens the popup straight into search, and `rolomux --picker` opens it in picker mode; either flag overrides the Default mode setting, so two binds can open different modes:
+`rolomux --search` opens the popup straight into search, and `rolomux --picker` opens it in picker mode. Without either flag the popup opens in the picker, so two binds can open different modes:
 
 ```tmux
 bind s display-popup -E -B -w 84 -h 60% "exec rolomux --picker"
@@ -243,21 +243,18 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 
 **Behavior**
 
-- **Default mode.** Whether the picker opens in Picker mode, straight into Search, or straight into the agent view, when launched without `--picker`, `--search` or `--agents`.
 - **Number dormant sessions.** Whether visible dormant sessions are included in jump numbering (sessions 1-20).
 - **Remember expanded sessions.** Off by default (every popup starts fully collapsed). When on, expanding or collapsing a session's window tree (`l`/`h`/`z`) persists across popups, so the sessions you're actively jumping between stay expanded.
 - **Clear dormant on attach.** Off by default. When on, opening rolomux while attached to a dormant session or window clears that flag, so you don't have to remember to press `d` yourself.
-- **Start in focus mode.** Whether the picker starts in focus mode: **Remember** the last state (default), **Always** start in it, or **Never** start in it, regardless of what was last saved.
 - **Session metadata.** Whether the row's trailing timestamp shows time since last activity (**Recency**, default), time since the session was created (**Age**), or is omitted entirely (**Hidden**).
 - **Show shortcuts.** Whether the footer's key-shortcut legend is always visible (**On**, default), or hidden entirely (**Off**) -- press `?` any time for the full shortcut list regardless of this setting.
 - **Search window names.** Off by default. When on, search also matches window names: a session that matches only through a window shows just that window beneath it, already selected, so `Enter` jumps straight to it.
 
 **Colors**
 
-- **Border color.** How rolomux's own border frame color is chosen: always use one Static color (default), Rotate through the border palette each time the popup opens, or pick a Random one each time.
-- **Border palette.** Which of the 16 colors from your terminal theme are in the rotation for the border. Dims while Border color is Static, since the palette has no effect in that mode.
+- **Border color.** How rolomux's own border frame color is chosen: always use one Static color (default), Rotate through the palette each time the popup opens, or pick a Random one each time.
+- **Palette.** Which of the 16 colors from your terminal theme Border color and New group color draw from when set to Rotate or Random. Dims while both are Static.
 - **New group color.** How a newly created group picks its header color: Rotate through the palette in order, pick a Random color each time, or always use one Static color.
-- **Group palette.** Which of the 16 colors from your terminal theme are in the rotation for new group headers. Dims while New group color is Static, for the same reason.
 - **Shortcut highlight color.** The color used to highlight keys in the shortcut legend.
 
 **Appearance**
@@ -275,7 +272,7 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 | `j` / `k` | Move between rows, wrapping between the first and last row (also `↓` / `↑`) |
 | `h` / `l` | Cycle a value / expand-collapse a color picker (also `←` / `→`) |
 | `Space` / `Enter` | Toggle or activate the selected row |
-| `1`-`9`, `0`, `M-1`-`M-0` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-0` = rows 11-20) |
+| `1`-`9`, `0`, `M-1`-`M-7` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-7` = rows 11-17) |
 | `c` | Cycle the selected color row |
 | `r` | Reset the selected row to its default |
 | `R` | Reset every setting to its default (press twice to confirm; groups and sessions are untouched) |

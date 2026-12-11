@@ -78,7 +78,6 @@ pub struct PickerState {
     pub agents_layout: AgentLayout,
     /// Agent view leaves out agents that are working.
     pub agents_hide_working: bool,
-    pub start_focus_mode: StartFocusMode,
     pub cursor: usize,
     pub dirty: bool,
     pub mode: Mode,
@@ -127,7 +126,6 @@ pub struct PickerState {
     /// non-inbox group; `Some` until a second `x` confirms it or any other
     /// key clears it. See `src/model/groups.rs`.
     pending_group_delete: Option<PendingGroupDelete>,
-    pub default_mode: DefaultMode,
     pub number_dormant_sessions: bool,
     pub remember_expanded_sessions: bool,
     pub clear_dormant_on_attach: bool,
@@ -136,7 +134,6 @@ pub struct PickerState {
     pub new_group_color_policy: ColorPolicy,
     pub static_color: String,
     pub active_palette: Vec<String>,
-    pub border_active_palette: Vec<String>,
     pub border_color: String,
     pub border_color_policy: ColorPolicy,
     pub shortcut_color: String,
@@ -204,11 +201,7 @@ impl PickerState {
                 .collect(),
             dormant_panes: config.dormant_panes.iter().map(|p| (p.id.clone(), p.since)).collect(),
             pinned_panes: config.pinned_panes.iter().map(|p| p.id.clone()).collect(),
-            focus_mode: match config.start_focus_mode {
-                StartFocusMode::Remember => config.focus_mode,
-                StartFocusMode::Always => true,
-                StartFocusMode::Never => false,
-            },
+            focus_mode: config.focus_mode,
             peeking: false,
             current_session: None,
             agents_oldest_first: config.agents_oldest_first,
@@ -216,7 +209,7 @@ impl PickerState {
             agents_hide_working: config.agents_hide_working,
             cursor: 0,
             dirty: false,
-            mode: config.default_mode.as_mode(),
+            mode: Mode::Picker,
             query: String::new(),
             search_cursor: 0,
             group_cursor: 0,
@@ -231,8 +224,6 @@ impl PickerState {
             group_reorder_blocked: false,
             break_out_blocked: false,
             pending_group_delete: None,
-            default_mode: config.default_mode,
-            start_focus_mode: config.start_focus_mode,
             number_dormant_sessions: config.number_dormant_sessions,
             remember_expanded_sessions: config.remember_expanded_sessions,
             clear_dormant_on_attach: config.clear_dormant_on_attach,
@@ -241,7 +232,6 @@ impl PickerState {
             new_group_color_policy: config.new_group_color_policy,
             static_color: config.static_color.clone(),
             active_palette: config.active_palette.clone(),
-            border_active_palette: config.border_active_palette.clone(),
             border_color: config.border_color.clone(),
             border_color_policy: config.border_color_policy,
             shortcut_color: config.shortcut_color.clone(),
@@ -269,9 +259,7 @@ impl PickerState {
     /// instead of from `config.expanded`/`remember_expanded_sessions`. Used
     /// to rebuild the picker after a mid-run session/window rename, so a
     /// session expanded this run (even with "remember expanded" off)
-    /// survives the rebuild under its possibly-new name. Every rebuild follows
-    /// a tree action, so it stays in the tree rather than reopening into the
-    /// default mode.
+    /// survives the rebuild under its possibly-new name.
     pub fn build_with_expanded(sessions: Vec<Session>, config: &Config, expanded: Vec<String>) -> PickerState {
         let mut state = Self::build_with_focus(sessions, config, INITIAL_FOCUS, None);
         state.expanded = expanded.into_iter().collect();
@@ -525,13 +513,10 @@ impl PickerState {
         config.agents_oldest_first = self.agents_oldest_first;
         config.agents_layout = self.agents_layout;
         config.agents_hide_working = self.agents_hide_working;
-        config.start_focus_mode = self.start_focus_mode;
-        config.default_mode = self.default_mode;
         config.number_dormant_sessions = self.number_dormant_sessions;
         config.new_group_color_policy = self.new_group_color_policy;
         config.static_color = self.static_color.clone();
         config.active_palette = self.active_palette.clone();
-        config.border_active_palette = self.border_active_palette.clone();
         config.border_color = self.border_color.clone();
         config.border_color_policy = self.border_color_policy;
         config.inbox_icon = self.inbox_icon.clone();
@@ -1337,12 +1322,9 @@ mod tests {
     }
 
     #[test]
-    fn default_mode_is_picker() {
-        let sessions = vec![s("a", 30, 1)];
-        let cfg = Config { groups: vec![], ..Default::default() };
-        let state = PickerState::build(sessions, &cfg);
+    fn build_always_starts_in_picker_mode() {
+        let state = PickerState::build(vec![s("alpha", 1, 1)], &Config::default());
         assert_eq!(state.mode, Mode::Picker);
-        assert!(state.query.is_empty());
     }
 
     #[test]
@@ -1440,10 +1422,9 @@ mod tests {
     }
 
     #[test]
-    fn build_seeds_mode_and_fields_from_config_default_mode() {
+    fn build_seeds_fields_from_config() {
         let sessions = vec![s("a", 30, 1)];
         let cfg = Config {
-            default_mode: DefaultMode::Search,
             number_dormant_sessions: false,
             new_group_color_policy: ColorPolicy::Static,
             static_color: "red".to_string(),
@@ -1453,8 +1434,6 @@ mod tests {
             ..Default::default()
         };
         let state = PickerState::build(sessions, &cfg);
-        assert_eq!(state.mode, Mode::Search, "startup mode follows config.default_mode");
-        assert_eq!(state.default_mode, DefaultMode::Search);
         assert!(!state.number_dormant_sessions);
         assert_eq!(state.new_group_color_policy, ColorPolicy::Static);
         assert_eq!(state.static_color, "red");
@@ -1549,7 +1528,6 @@ mod tests {
         st.move_cursor(2); // land on window index 1
         st.toggle_dormant();
         st.border_color = "yellow".to_string();
-        st.default_mode = DefaultMode::Search;
         st.number_dormant_sessions = false;
         st.focus_mode = true;
         st.new_group_color_policy = ColorPolicy::Static;
@@ -1571,7 +1549,6 @@ mod tests {
 
         assert!(reloaded.agents_oldest_first && reloaded.agents_layout == AgentLayout::Flat);
         assert_eq!(reloaded.border_color, "yellow");
-        assert_eq!(reloaded.default_mode, DefaultMode::Search);
         assert!(!reloaded.number_dormant_sessions);
         assert!(reloaded.focus_mode);
         assert_eq!(reloaded.new_group_color_policy, ColorPolicy::Static);
@@ -1599,15 +1576,6 @@ mod tests {
         let st = PickerState::build_with_expanded(sessions, &cfg, vec!["alpha".to_string()]);
         assert!(st.is_expanded("alpha"));
         assert!(!st.is_expanded("beta"));
-    }
-
-    #[test]
-    fn rebuild_stays_in_the_tree_whatever_the_default_mode() {
-        for default_mode in [DefaultMode::Search, DefaultMode::Agents] {
-            let cfg = Config { default_mode, ..Default::default() };
-            assert_eq!(PickerState::build(vec![s("alpha", 1, 1)], &cfg).mode, default_mode.as_mode());
-            assert_eq!(PickerState::build_with_expanded(vec![s("alpha", 1, 1)], &cfg, vec![]).mode, Mode::Picker);
-        }
     }
 
     #[test]

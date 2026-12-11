@@ -120,9 +120,9 @@ These are deliberate and have driven past work. Do not reverse them casually.
   enforces both.
 - **Fuzzy search is in-process, compile-time only.** The matcher uses the
   `nucleo-matcher` crate; it is a build-time dependency and does not change the
-  runtime dep (still just tmux). The `Mode` enum and `DEFAULT_MODE` constant
-  mirror the existing `INITIAL_FOCUS` seam and are the hook for a
-  future `default_mode` config key (deferred, not shipped). During search,
+  runtime dep (still just tmux). The start screen is chosen only by
+  the `--picker`/`--search`/`--agents` launch flags (Picker without one); a
+  `default_mode` setting existed once and was removed. During search,
   section headers and jump numbers (1-20) are suppressed by design (digits are
   query text; numbers cannot be stable when results re-rank on every keystroke).
   Window-name matching is opt-in (`search_window_names`, default off) because
