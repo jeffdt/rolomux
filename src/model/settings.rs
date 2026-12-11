@@ -140,7 +140,7 @@ impl SettingsRow {
             }
             .to_string(),
             SettingsRow::Palette | SettingsRow::PaletteColor(_) => {
-                "Which of the 16 terminal colors are in rotation for the border and new group headers.".to_string()
+                "Which terminal colors the border and new group headers pick from.".to_string()
             }
             SettingsRow::CaretStyle => format!(
                 "The inline text caret renders as {} {}.",
