@@ -780,20 +780,10 @@ mod tests {
     use super::*;
 
     fn live_sessions() -> Vec<Session> {
-        let win = |index: u32, name: &str, id: &str| crate::model::Window {
-            index,
-            name: name.into(),
-            active: index == 0,
-            id: id.into(),
-        };
-        vec![Session {
-            name: "work".into(),
-            activity: 0,
-            created: 0,
-            attached: false,
-            windows: vec![win(0, "nvim", "@1"), win(1, "zsh", "@2"), win(2, "zsh", "@3")],
-            id: "$1".into(),
-        }]
+        use crate::model::{test_support::{session_with_windows, win}, Window};
+        let windows = [(0, "nvim", "@1"), (1, "zsh", "@2"), (2, "zsh", "@3")]
+            .map(|(index, name, id)| Window { id: id.into(), ..win(index, name) });
+        vec![session_with_windows("work", 0, windows.to_vec())]
     }
 
     #[test]
@@ -818,10 +808,7 @@ mod tests {
         cfg.set_dormant(&live, "work:2", true).unwrap();
         assert_eq!(
             cfg.dormant_windows,
-            vec![
-                DormantWindow { session: "work".into(), index: 0, id: "@1".into() },
-                DormantWindow { session: "work".into(), index: 2, id: "@3".into() },
-            ]
+vec![dw("work", 0, "@1"), dw("work", 2, "@3")]
         );
         cfg.set_dormant(&live, "work:0", false).unwrap();
         assert_eq!(cfg.dormant_windows.len(), 1);

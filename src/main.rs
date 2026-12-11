@@ -160,16 +160,17 @@ fn set_dormant_from_cli(target: &str, dormant: bool) -> io::Result<()> {
     let gathered = RealTmux::new().gather();
     let path = store::config_path();
     let mut config = store::Config::load_from(&path);
+    let reconcile = |config: &mut store::Config| {
+        config.reconcile(&gathered.session_ids(), &gathered.window_ids(), &gathered.pane_ids(), gathered.server_start)
+    };
+    // Before: carry flags across an outside rename so `wake <new name>` finds them.
+    // After: record the id of a session that was just put to sleep.
+    reconcile(&mut config);
     if let Err(msg) = config.set_dormant(&gathered.sessions, target, dormant) {
         eprintln!("rolomux: {msg}");
         std::process::exit(1);
     }
-    config.reconcile(
-        &gathered.session_ids(),
-        &gathered.window_ids(),
-        &gathered.pane_ids(),
-        gathered.server_start,
-    );
+    reconcile(&mut config);
     config.save_to(&path)
 }
 
