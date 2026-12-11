@@ -1116,7 +1116,7 @@ fn agent_color(state: AgentState) -> Color {
     match state {
         AgentState::Waiting => Color::Red,
         AgentState::Done => Color::Yellow,
-        AgentState::Working => Color::Green,
+        AgentState::Working => Color::Blue,
     }
 }
 
@@ -5099,7 +5099,7 @@ mod tests {
         let cells = glyph_cells(&buf, y);
         assert_eq!(cells.len(), 2);
         assert_eq!(cells[1].0, cells[0].0 + 2);
-        assert_eq!((cells[0].1, cells[1].1), (Color::Yellow, Color::Green));
+        assert_eq!((cells[0].1, cells[1].1), (Color::Yellow, Color::Blue));
     }
 
     #[test]

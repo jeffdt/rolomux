@@ -200,7 +200,7 @@ If the repeat window closes before your next tap, raise tmux's `repeat-time` (50
 
 ![rolomux agent view: every agent grouped by state with what each one asks or said, then a jump straight to the one waiting on you](docs/images/agents.gif)
 
-rolomux shows a `✻` for each CLI agent on its window and session rows: red when the agent is waiting on you, yellow when it's done and it's your move, and green while it's working.
+rolomux shows a `✻` for each CLI agent on its window and session rows: red when the agent is waiting on you, yellow when it's done and it's your move, and blue while it's working.
 Agents in dormant sessions, windows or parked panes show a gray badge instead. Turn the badges off with the **Agent badges** setting.
 
 Press `a` for the agent view, which lists every agent pane grouped by state, newest in its state first, or open it directly with a tmux bind such as `bind a display-popup -E -B -w 84 -h 60% "exec rolomux --agents"`. `s` sorts oldest first instead, `g` cycles to a needs-attention layout (blocked and done together) and then one flat list in that order, `d` parks (or unparks) the selected agent, which comes back on its own once it changes state, and `w` hides agents that are working so only the ones waiting on you are listed; `s`, `g` and `w` are remembered. The view refreshes every 2 seconds, so agents move between sections as their state changes; it holds off for a few seconds after each keypress so rows don't shift while you navigate, and `r` reloads right away. A `●` marks the window you opened it from. Working agents twinkle, and in the grouped layouts they sit at the bottom of the view, apart from the ones that need you.
