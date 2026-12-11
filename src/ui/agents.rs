@@ -206,9 +206,10 @@ pub(super) fn draw_agents(frame: &mut Frame, state: &PickerState, inner: Rect) {
 }
 
 fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, home: Option<&str>) {
+    // The blank chunks[1] keeps a full list (working rows sit on its bottom edge) off the detail.
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(2), Constraint::Length(2)])
+        .constraints([Constraint::Min(0), Constraint::Length(1), Constraint::Length(2), Constraint::Length(2)])
         .split(inner);
 
     let rows = state.agent_rows();
@@ -269,13 +270,13 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
     list_state.select(selected_line);
     frame.render_stateful_widget(list, chunks[0], &mut list_state);
 
-    frame.render_widget(Paragraph::new(detail_lines(rows.get(state.agent_cursor()), chunks[1].width as usize)), chunks[1]);
+    frame.render_widget(Paragraph::new(detail_lines(rows.get(state.agent_cursor()), chunks[2].width as usize)), chunks[2]);
 
     let footer = Paragraph::new(vec![
-        footer_rule_line(chunks[2].width, state),
+        footer_rule_line(chunks[3].width, state),
         styled_hint(&agents_footer_hint(state), color_from_name(&state.shortcut_color)),
     ]);
-    frame.render_widget(footer, chunks[2]);
+    frame.render_widget(footer, chunks[3]);
 }
 
 #[cfg(test)]
@@ -612,7 +613,7 @@ mod tests {
         for layout in [AgentLayout::States, AgentLayout::Attention] {
             let mut st = with_layout(layout);
             let buf = render_sized(&st, 20);
-            let last_list_row = 20 - 5;
+            let last_list_row = 20 - 6;
             assert_eq!(row_with(&buf, "alpha"), last_list_row, "{layout:?}");
             assert_eq!(row_with(&buf, "WORKING"), last_list_row - 1, "{layout:?}");
             st.agent_move(2);
