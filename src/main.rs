@@ -11,7 +11,7 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use crossterm::execute;
-use model::{Action, KillTarget, Mode, PendingCreate, PendingRename, PickerState, RenameTarget, Row, WindowMove};
+use model::{Action, KillTarget, Mode, SPINNER_PERIOD, PendingCreate, PendingRename, PickerState, RenameTarget, Row, WindowMove};
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 use std::io::{self, stdout};
@@ -501,12 +501,15 @@ fn event_loop(
         // zero idle CPU cost outside the ~1s window after a ⇧J/⇧K press.
         // The same idea covers the blinking create/rename placeholder and,
         // when `caret_blink` is on, any other in-flight caret: see
-        // `should_poll_for_blink`.
+        // `should_poll_for_blink`. Working agents in the agent view spin
+        // the same way, for as long as one is on screen.
         let blink_showing = should_poll_for_blink(state);
         let event = if state.swap_indicator_active() {
             if event::poll(SWAP_INDICATOR_TICK)? { Some(event::read()?) } else { None }
         } else if blink_showing {
             if event::poll(BLINK_TICK)? { Some(event::read()?) } else { None }
+        } else if state.agent_spinning() {
+            if event::poll(SPINNER_PERIOD)? { Some(event::read()?) } else { None }
         } else if auto_refreshing {
             if event::poll(refresh_wait)? { Some(event::read()?) } else { None }
         } else {
