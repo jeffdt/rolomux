@@ -700,8 +700,14 @@ fn event_loop(
                     SearchInput::Clear => state.search_clear(),
                     SearchInput::Expand => state.search_expand(),
                     SearchInput::Collapse => state.search_collapse(),
-                    SearchInput::Up => state.search_move(-1),
-                    SearchInput::Down => state.search_move(1),
+                    SearchInput::Up => {
+                        state.clear_pending_window_move();
+                        state.search_move(-1);
+                    }
+                    SearchInput::Down => {
+                        state.clear_pending_window_move();
+                        state.search_move(1);
+                    }
                     SearchInput::Select if state.moving_window().is_some() => {
                         if let Some(dst) = state.search_cursor_name() {
                             handle_drop(&dst, state, tmux, config, path);
@@ -714,6 +720,7 @@ fn event_loop(
                     }
                     SearchInput::Exit if state.moving_window().is_some() => state.exit_search_to_move_pick(),
                     SearchInput::Exit => state.exit_search(),
+                    SearchInput::ToggleFocusMode if state.moving_window().is_some() => {}
                     SearchInput::ToggleFocusMode => state.toggle_focus_mode(),
                     SearchInput::None => {}
                 },

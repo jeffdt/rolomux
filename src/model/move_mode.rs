@@ -104,6 +104,7 @@ impl PickerState {
     /// Leave search and snap the cursor to a session row, since move-pick
     /// only lands on sessions.
     pub fn exit_search_to_move_pick(&mut self) {
+        self.clear_pending_window_move();
         let name = self.search_cursor_name();
         self.exit_search();
         if let Some(name) = name {

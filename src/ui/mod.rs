@@ -615,10 +615,14 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
     list_state.select(selected_line);
     frame.render_stateful_widget(list, chunks[1], &mut list_state);
 
-    let footer = Paragraph::new(vec![
-        footer_rule_line(chunks[2].width, state),
-        shortcut_hint_line(state, &search_footer_hint(state)),
-    ]);
+    let hint_line = match state.pending_window_move_warning() {
+        Some(warning) => Line::from(Span::styled(
+            warning,
+            Style::default().fg(WARNING).add_modifier(Modifier::BOLD),
+        )),
+        None => shortcut_hint_line(state, &search_footer_hint(state)),
+    };
+    let footer = Paragraph::new(vec![footer_rule_line(chunks[2].width, state), hint_line]);
     frame.render_widget(footer, chunks[2]);
 }
 
@@ -999,8 +1003,8 @@ fn command_footer_hint(state: &PickerState) -> String {
     if state.moving_window().is_some() && state.pending_window_move_warning().is_none() {
         return "\u{21b5} drop \u{b7} jk pick \u{b7} 1-0 jump \u{b7} / search \u{b7} Esc cancel".to_string();
     }
-    if let Some(name) = state.moving_session().filter(|_| state.mode == Mode::Groups) {
-        return format!("move session {name} \u{b7} jk pick group \u{b7} \u{21b5} drop \u{b7} Esc cancel");
+    if state.moving_session().is_some() && state.mode == Mode::Groups {
+        return "\u{21b5} drop \u{b7} jk pick group \u{b7} Esc cancel".to_string();
     }
     if state.mode == Mode::Groups {
         return ALTITUDE_FOOTER_HINT.to_string();
@@ -1678,7 +1682,28 @@ mod tests {
         let mut st = grouped_state();
         st.focus_session(&st.ordered()[0].name.clone());
         st.start_move();
-        assert!(render_to_string(&st).contains("move session"));
+        assert!(render_to_string(&st).contains("\u{21b5} drop \u{b7} jk pick group \u{b7} Esc cancel"));
+    }
+
+    #[test]
+    fn draw_search_while_locked_shows_the_armed_last_window_warning() {
+        let sessions = vec![
+            session_with_windows("work", 1, vec![win(0, "only")]),
+            session_with_windows("solo", 2, vec![win(0, "x")]),
+        ];
+        let cfg = Config {
+            groups: vec![Group { name: "ONLY".into(), members: vec!["work".into(), "solo".into()], inbox: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut st = PickerState::build(sessions, &cfg);
+        st.focus_session("work");
+        st.expand_session("work");
+        st.focus_window("work", 0);
+        st.start_move();
+        let mv = st.plan_window_drop("solo").unwrap();
+        st.arm_window_move(mv, 0);
+        st.enter_search();
+        assert!(render_to_string(&st).contains("\u{21b5} again to move last window, closes session \u{b7} Esc cancels"));
     }
 
     #[test]
