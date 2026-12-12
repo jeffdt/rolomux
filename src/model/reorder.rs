@@ -214,7 +214,7 @@ impl PickerState {
     /// the inbox, so if `dest_gi` is itself the inbox, `effective_order`
     /// may already include `name` via that same fallback -- without the
     /// retain, `name` would be double-inserted.
-    fn cross_into_group(&mut self, src_gi: usize, dest_gi: usize, name: &str, append: bool) {
+    pub(super) fn cross_into_group(&mut self, src_gi: usize, dest_gi: usize, name: &str, append: bool) {
         self.groups[src_gi].members.retain(|m| m != name);
         let mut dest_order = self.effective_order(dest_gi);
         dest_order.retain(|n| n != name);
