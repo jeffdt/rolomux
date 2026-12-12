@@ -86,6 +86,7 @@ bind C new-session \; command-prompt -I "" "rename-session '%%'" \; command-prom
 | `g` | Raise the cursor to group altitude |
 | `n` | Create a new session and switch to it |
 | `b` | Break the selected window out into a new session (placed above its old one) and switch to it |
+| `m` | Move the selected window to another session, or the selected session to another group: pick the destination with `j`/`k`, a session number, or `/` search, then `Enter`. The window lands at the end of that session, ready to nudge with `⇧J`/`⇧K`. |
 | `⇧N` | Create a new empty group above the selected session's group |
 | `,` | Open settings |
 | `d` | Toggle dormant (dim) on the selected session, or the selected window if the cursor is on one |

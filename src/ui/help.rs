@@ -18,6 +18,7 @@ const COMMAND_SHORTCUTS: &[(&str, &str)] = &[
     ("g", "switch to group mode"),
     ("n", "new session"),
     ("b", "break window out into a new session"),
+    ("m", "move window to a session / session to a group"),
     ("⇧N", "new group"),
     (",", "settings"),
     ("z", "expand/collapse all"),
