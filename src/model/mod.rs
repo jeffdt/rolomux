@@ -17,10 +17,10 @@ pub use settings::SettingsRow;
 use settings::SettingsUiState;
 
 mod groups;
+use groups::PendingGroupDelete;
 
 mod move_mode;
 pub use move_mode::MovingWindow;
-use groups::PendingGroupDelete;
 
 mod quick_create;
 
@@ -98,10 +98,8 @@ pub struct PickerState {
     /// `None` outside group altitude.
     altitude_origin: Option<(String, Option<u32>)>,
     /// The window locked by `m` while the user picks a destination session.
-    #[allow(dead_code)] // consumed by the key wiring that follows
     moving_window: Option<MovingWindow>,
     /// The session locked by `m` while the user picks a destination group.
-    #[allow(dead_code)] // consumed by the key wiring that follows
     moving_session: Option<String>,
     /// In-flight session/window rename buffer; `Some` while a rename is in progress.
     rename_edit: Option<String>,

@@ -11,8 +11,6 @@ pub struct MovingWindow {
     pub name: String,
 }
 
-// Allowed until the key wiring consumes these.
-#[allow(dead_code)]
 impl PickerState {
     /// `m`: on a window row, lock it and lift the cursor to its session row;
     /// on a session row, lock the session and raise to group altitude.
@@ -118,7 +116,10 @@ impl PickerState {
     /// group cancels instead.
     pub fn drop_session_into_group(&mut self) {
         let Some(name) = self.moving_session.clone() else { return };
-        let Some(src_gi) = self.group_index_of(&name) else { return };
+        let Some(src_gi) = self.group_index_of(&name) else {
+            self.cancel_move();
+            return;
+        };
         if src_gi == self.group_cursor {
             self.cancel_move();
             return;
@@ -289,6 +290,7 @@ mod tests {
         st.enter_search();
         st.search_expand();
         st.search_move(1);
+        assert!(matches!(st.search_selected_action(), Some(Action::SwitchWindow(_, _))));
         st.exit_search_to_move_pick();
         assert_eq!(st.mode, Mode::Picker);
         assert!(matches!(st.visible_rows()[st.cursor], Row::Session(_)));

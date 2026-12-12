@@ -63,7 +63,9 @@ impl PickerState {
     /// The footer warning to show while a confirm is armed, or `None`.
     pub fn pending_window_move_warning(&self) -> Option<&'static str> {
         self.pending_window_move.as_ref().map(|p| {
-            if p.delta < 0 {
+            if p.delta == 0 {
+                "↵ again to move last window, closes session · Esc cancels"
+            } else if p.delta < 0 {
                 "⇧K again to move last window — closes session · Esc cancels"
             } else {
                 "⇧J again to move last window — closes session · Esc cancels"
