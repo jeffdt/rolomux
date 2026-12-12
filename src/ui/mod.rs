@@ -331,7 +331,7 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
         id: String::new(), index: src.index, name: src.window_name.clone(), active: false,
     });
 
-    for row in rows.iter() {
+    for (ri, row) in rows.iter().enumerate() {
         match row {
             Row::Session(si) => {
                 let sess = ordered[*si];
@@ -423,7 +423,8 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                 if selected && !state.quick_creating() {
                     selected_line = Some(items.len());
                 }
-                let last = *wi + 1 == sess.windows.len();
+                // Focus mode can hide trailing dormant windows, so last means last shown.
+                let last = !matches!(rows.get(ri + 1), Some(Row::Window(..)));
                 let rename_buf = if selected && state.renaming() { state.rename_edit_buffer() } else { None };
                 let window_dormant = state.is_window_dormant(&sess.name, sess.windows[*wi].index);
                 let leaving = break_out.is_some_and(|src| src.session == sess.name && src.index == sess.windows[*wi].index);
@@ -4657,6 +4658,22 @@ mod tests {
         let session_x = (0..buf.area.height).find_map(|y| find_text_x(&buf, y, "claude")).unwrap();
         let window_x = (0..buf.area.height).find_map(|y| find_text_x(&buf, y, "editor")).unwrap();
         assert_eq!(window_x, session_x + 2, "window name should indent one step past its parent session's name");
+    }
+
+    #[test]
+    fn draw_closes_the_branch_on_the_last_shown_window_when_a_trailing_dormant_window_is_hidden() {
+        let sessions = vec![session_with_windows("web", 30, vec![win_active(0, "logs"), win(1, "zsh")])];
+        let cfg = Config {
+            focus_mode: true,
+            dormant_windows: vec![crate::store::DormantWindow { session: "web".into(), index: 1, id: String::new() }],
+            ..Default::default()
+        };
+        let mut state = PickerState::build(sessions, &cfg);
+        state.expand();
+        let text = render_to_string(&state);
+        assert!(!text.contains("zsh"), "the dormant window is hidden in focus mode:\n{text}");
+        let row = text.lines().find(|l| l.contains("logs")).expect("window row");
+        assert!(row.contains("└─"), "the last shown window closes the branch: {row:?}");
     }
 
     #[test]
