@@ -1109,14 +1109,22 @@ fn jump_label(n: usize) -> String {
     }
 }
 
-const AGENT_GLYPH: &str = "✻";
+/// Badge glyph for an agent state.
+fn agent_glyph(state: AgentState) -> &'static str {
+    match state {
+        AgentState::Waiting => "?",
+        AgentState::Done => "✓",
+        AgentState::Watching => "◌",
+        AgentState::Working => "✻",
+    }
+}
 
 /// Badge glyph color for an agent state.
 fn agent_color(state: AgentState) -> Color {
     match state {
         AgentState::Waiting => Color::Red,
         AgentState::Done => Color::Yellow,
-        AgentState::Working => Color::Blue,
+        AgentState::Working | AgentState::Watching => Color::Blue,
     }
 }
 
@@ -1128,7 +1136,7 @@ fn agent_badge_spans(agents: &[(AgentState, bool)]) -> Vec<Span<'static>> {
         if i > 0 {
             spans.push(Span::raw(" "));
         }
-        spans.push(Span::styled(AGENT_GLYPH, Style::default().fg(if *dormant { Color::DarkGray } else { agent_color(*state) })));
+        spans.push(Span::styled(agent_glyph(*state), Style::default().fg(if *dormant { Color::DarkGray } else { agent_color(*state) })));
     }
     spans
 }
@@ -5006,7 +5014,7 @@ mod tests {
                     let panes = sts
                         .into_iter()
                         .enumerate()
-                        .map(|(i, st)| AgentPane { pane_id: format!("%{i}"), state: st, reported_state: st, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 })
+                        .map(|(i, st)| AgentPane { pane_id: format!("%{i}"), state: st, reported_state: st, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 })
                         .collect();
                     (id.to_string(), panes)
                 })
@@ -5023,7 +5031,7 @@ mod tests {
 
     fn glyph_cells(buf: &ratatui::buffer::Buffer, y: u16) -> Vec<(u16, Color)> {
         (0..buf.area.width)
-            .filter(|x| buf[(*x, y)].symbol() == "✻")
+            .filter(|x| ["?", "✓", "◌", "✻"].contains(&buf[(*x, y)].symbol()))
             .map(|x| (x, buf[(x, y)].fg))
             .collect()
     }
@@ -5037,6 +5045,21 @@ mod tests {
         let window_y = row_of(&buf, "shell");
         assert_eq!(glyph_cells(&buf, session_y).iter().map(|c| c.1).collect::<Vec<_>>(), vec![Color::Red]);
         assert_eq!(glyph_cells(&buf, window_y).iter().map(|c| c.1).collect::<Vec<_>>(), vec![Color::Red]);
+    }
+
+    #[test]
+    fn tree_badges_use_one_glyph_per_state() {
+        let state = badge_state(vec![("@1", vec![AgentState::Waiting, AgentState::Done, AgentState::Watching, AgentState::Working])]);
+        let buf = render_buffer(&state);
+        let y = row_of(&buf, "alpha");
+        let found: Vec<(String, Color)> = (0..buf.area.width)
+            .filter(|x| ["?", "✓", "◌", "✻"].contains(&buf[(*x, y)].symbol()))
+            .map(|x| (buf[(x, y)].symbol().to_string(), buf[(x, y)].fg))
+            .collect();
+        assert_eq!(
+            found,
+            [("?".to_string(), Color::Red), ("✓".to_string(), Color::Yellow), ("◌".to_string(), Color::Blue), ("✻".to_string(), Color::Blue)]
+        );
     }
 
     #[test]
