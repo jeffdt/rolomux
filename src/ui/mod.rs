@@ -996,10 +996,8 @@ fn command_footer_hint(state: &PickerState) -> String {
             _ => CREATE_SESSION_FOOTER_HINT.to_string(),
         };
     }
-    if let Some(w) = state.moving_window() {
-        if state.pending_window_move_warning().is_none() {
-            return format!("move window {} \u{b7} jk pick \u{b7} 1-0 jump \u{b7} / search \u{b7} \u{21b5} drop \u{b7} Esc cancel", w.name);
-        }
+    if state.moving_window().is_some() && state.pending_window_move_warning().is_none() {
+        return "\u{21b5} drop \u{b7} jk pick \u{b7} 1-0 jump \u{b7} / search \u{b7} Esc cancel".to_string();
     }
     if let Some(name) = state.moving_session().filter(|_| state.mode == Mode::Groups) {
         return format!("move session {name} \u{b7} jk pick group \u{b7} \u{21b5} drop \u{b7} Esc cancel");
@@ -1672,7 +1670,7 @@ mod tests {
     #[test]
     fn draw_picker_shows_the_move_window_footer() {
         let text = render_to_string(&locked_window_state("logs"));
-        assert!(text.contains("move window logs"));
+        assert!(text.contains("\u{21b5} drop \u{b7} jk pick \u{b7} 1-0 jump \u{b7} / search \u{b7} Esc cancel"));
     }
 
     #[test]
@@ -1695,11 +1693,11 @@ mod tests {
 
     #[test]
     fn move_footers_fit_the_84_columns_popup() {
-        let st = locked_window_state("twelve-chars");
+        let st = locked_window_state("twenty-char-name-xxx");
         assert!(command_footer_hint(&st).chars().count() <= 78);
-        let mut st = grouped_state();
-        let name = st.ordered()[0].name.clone();
-        st.focus_session(&name);
+        let sessions = vec![session_with_windows("twenty-char-session-", 1, vec![win(0, "a")])];
+        let mut st = PickerState::build(sessions, &Config::default());
+        st.focus_session("twenty-char-session-");
         st.start_move();
         assert!(command_footer_hint(&st).chars().count() <= 78);
     }
