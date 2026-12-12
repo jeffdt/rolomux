@@ -560,7 +560,7 @@ mod tests {
             [("@1", "%1"), ("@2", "%2")]
                 .into_iter()
                 .map(|(w, p)| {
-                    let pane = AgentPane { pane_id: p.into(), state: AgentState::Done, reported_state: AgentState::Done, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
+                    let pane = AgentPane { pane_id: p.into(), state: AgentState::Done, reported_state: AgentState::Done, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 };
                     (w.to_string(), vec![pane])
                 })
                 .collect(),
@@ -575,7 +575,7 @@ mod tests {
     #[test]
     fn hidden_blocked_count_includes_pane_dormant_agents() {
         let mut state = PickerState::build(vec![s("a", 30, 1)], &Config { groups: vec![], ..Default::default() });
-        let pane = |id: &str| AgentPane { pane_id: id.into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
+        let pane = |id: &str| AgentPane { pane_id: id.into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 };
         state.all[0].windows[0].id = "@1".into();
         state.set_agents([("@1".to_string(), vec![pane("%1"), pane("%2")])].into_iter().collect());
         state.dormant_panes.insert("%1".into(), 0);
@@ -590,7 +590,7 @@ mod tests {
         sessions[0].windows[0].active = true;
         sessions[0].windows[0].id = "@1".into();
         let mut state = PickerState::build(sessions, &Config { groups: vec![], ..Default::default() });
-        let pane = AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 };
+        let pane = AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 };
         state.set_agents([("@1".to_string(), vec![pane])].into_iter().collect());
         let idx = state.all[0].windows[0].index;
         state.dormant_windows.insert(("a".into(), idx));

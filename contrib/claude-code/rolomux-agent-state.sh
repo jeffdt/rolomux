@@ -19,7 +19,7 @@ case "$1" in
   start|end)
     # Compaction (even mid-turn) also fires SessionStart; it is not a new session.
     [ "$(field .source)" = compact ] && exit 0
-    for o in @rolomux_agent_state @rolomux_agent_note @rolomux_agent_bg @rolomux_agent_since @rolomux_agent_prompt @rolomux_agent_title @rolomux_agent_wants; do unset_opt "$o"; done
+    for o in @rolomux_agent_state @rolomux_agent_note @rolomux_agent_bg @rolomux_agent_cron @rolomux_agent_since @rolomux_agent_prompt @rolomux_agent_title @rolomux_agent_wants; do unset_opt "$o"; done
     [ "$1" = start ] && title
     exit 0 ;;
   prompt)
@@ -46,7 +46,9 @@ case "$1" in
     opt @rolomux_agent_state 'done'
     opt @rolomux_agent_note "$(field ".last_assistant_message // \"\" | $text")"
     n=$(field '.background_tasks | length')
-    if [ "${n:-0}" -gt 0 ] 2>/dev/null; then opt @rolomux_agent_bg "$n"; else unset_opt @rolomux_agent_bg; fi ;;
+    if [ "${n:-0}" -gt 0 ] 2>/dev/null; then opt @rolomux_agent_bg "$n"; else unset_opt @rolomux_agent_bg; fi
+    c=$(field '.session_crons | length')
+    if [ "${c:-0}" -gt 0 ] 2>/dev/null; then opt @rolomux_agent_cron "$c"; else unset_opt @rolomux_agent_cron; fi ;;
 esac
 [ "$(shown)" = "$before" ] || opt @rolomux_agent_since "$(date +%s)"
 exit 0

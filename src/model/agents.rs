@@ -29,7 +29,7 @@ impl PickerState {
                         let visible = self.session_visible(&sess.name)
                             && self.window_visible(&sess.name, win.index, here(win))
                             && (!self.focus_mode() || !self.is_pane_dormant(&p.pane_id));
-                        if !pinned && (!visible || (self.agents_hide_working && p.state == AgentState::Working)) {
+                        if !pinned && (!visible || (self.agents_hide_working && matches!(p.state, AgentState::Working | AgentState::Watching))) {
                             return None;
                         }
                         let dormant = !pinned && self.is_agent_dormant(&sess.name, win, p);
@@ -56,7 +56,7 @@ impl PickerState {
         let layout = self.agents_layout;
         let section = |r: &AgentRow| match layout {
             AgentLayout::States => Some(r.state as u8),
-            AgentLayout::Attention => Some((r.state == AgentState::Working) as u8),
+            AgentLayout::Attention => Some(matches!(r.state, AgentState::Working | AgentState::Watching) as u8),
             AgentLayout::Flat => None,
         };
         let tier = |r: &AgentRow| if r.pinned { 0 } else if r.dormant { 3 } else { 1 + r.stale as u8 };
@@ -73,7 +73,7 @@ impl PickerState {
     /// Whether `pane` is idle (not working) for longer than `stale_after_hours`.
     fn is_stale(&self, pane: &super::AgentPane) -> bool {
         self.stale_after_hours > 0
-            && pane.state != AgentState::Working
+            && !matches!(pane.state, AgentState::Working | AgentState::Watching)
             && pane.since > 0
             && self.now - pane.since > self.stale_after_hours as i64 * 3600
     }
@@ -187,7 +187,7 @@ mod tests {
     use crate::store::Config;
 
     fn pane(id: &str, state: AgentState) -> AgentPane {
-        AgentPane { pane_id: id.into(), state, reported_state: state, path: format!("/p/{id}"), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 }
+        AgentPane { pane_id: id.into(), state, reported_state: state, path: format!("/p/{id}"), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 }
     }
 
     /// Sessions `a` (window @1) and `b` (window @2), in that order.
@@ -261,6 +261,34 @@ mod tests {
     fn working_and_unknown_since_are_never_stale() {
         let st = stale_state(vec![since("%1", AgentState::Working, 1), since("%2", AgentState::Done, 0)]);
         assert!(st.agent_rows().iter().all(|r| !r.stale));
+    }
+
+    #[test]
+    fn watching_is_never_stale() {
+        let st = stale_state(vec![since("%1", AgentState::Watching, 1)]);
+        assert!(st.agent_rows().iter().all(|r| !r.stale));
+    }
+
+    #[test]
+    fn hide_working_also_hides_watching() {
+        let mut st = stale_state(vec![since("%1", AgentState::Watching, 5), since("%2", AgentState::Working, 5), since("%3", AgentState::Done, 5)]);
+        st.toggle_agent_hide_working();
+        assert_eq!(st.agent_rows().iter().map(|r| r.pane_id.as_str()).collect::<Vec<_>>(), ["%3"]);
+    }
+
+    #[test]
+    fn states_sort_puts_watching_just_before_working() {
+        let mut st = stale_state(vec![since("%1", AgentState::Working, 99_990), since("%2", AgentState::Watching, 99_990), since("%3", AgentState::Done, 99_990), since("%4", AgentState::Waiting, 99_990)]);
+        st.agents_layout = AgentLayout::States;
+        assert_eq!(st.agent_rows().iter().map(|r| r.pane_id.as_str()).collect::<Vec<_>>(), ["%4", "%3", "%2", "%1"]);
+    }
+
+    #[test]
+    fn attention_sort_groups_watching_with_working() {
+        let mut st = stale_state(vec![since("%1", AgentState::Watching, 99_992), since("%2", AgentState::Done, 99_990), since("%3", AgentState::Working, 99_991)]);
+        st.agents_layout = AgentLayout::Attention;
+        st.agents_oldest_first = true;
+        assert_eq!(st.agent_rows().iter().map(|r| r.pane_id.as_str()).collect::<Vec<_>>(), ["%2", "%3", "%1"]);
     }
 
     #[test]

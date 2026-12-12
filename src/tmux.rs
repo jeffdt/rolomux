@@ -1,11 +1,12 @@
+use crate::claude_session::{ClaudeSession, SessionStatus};
 use crate::model::{Action, AgentPane, AgentState, Session, Window};
 use std::collections::HashMap;
 use std::io;
 use std::process::Command;
 
-pub const FMT: &str = "#{session_name}\x1f#{session_activity}\x1f#{session_created}\x1f#{session_attached}\x1f#{window_index}\x1f#{window_name}\x1f#{window_active}\x1f#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{@rolomux_agent_state}\x1f#{pane_current_path}\x1f#{@rolomux_agent_bg}\x1f#{@rolomux_agent_since}\x1f#{@rolomux_agent_title}\x1f#{pane_index}\x1f#{start_time}\x1f#{@rolomux_agent_note}";
+pub const FMT: &str = "#{session_name}\x1f#{session_activity}\x1f#{session_created}\x1f#{session_attached}\x1f#{window_index}\x1f#{window_name}\x1f#{window_active}\x1f#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{@rolomux_agent_state}\x1f#{pane_current_path}\x1f#{@rolomux_agent_bg}\x1f#{@rolomux_agent_since}\x1f#{@rolomux_agent_title}\x1f#{pane_index}\x1f#{start_time}\x1f#{pane_pid}\x1f#{@rolomux_agent_cron}\x1f#{@rolomux_agent_note}";
 /// Fields per `FMT` line; the free-text note is last so it can absorb stray separators.
-const FIELDS: usize = 18;
+const FIELDS: usize = 20;
 
 /// Result of a single gather: the sessions plus the name of the session the
 /// popup was launched from (when it can be resolved from `$TMUX`).
@@ -127,7 +128,13 @@ impl Tmux for RealTmux {
                 let raw = normalize_separators(&lossy);
                 let raw = raw.as_ref();
                 let sessions = parse_windows(raw);
-                let agents = parse_agents(raw);
+                let mut agents = parse_agents(raw);
+                if let Some(dir) = crate::claude_session::sessions_dir() {
+                    let claude_sessions = crate::claude_session::read_sessions(&dir, crate::claude_session::pid_alive);
+                    merge_sessions(&mut agents, &parse_pane_locations(raw), &claude_sessions, |pid, pane_pid| {
+                        crate::claude_session::descends_from(pid, pane_pid, crate::claude_session::parent_pid)
+                    });
+                }
                 let panes = parse_panes(raw);
                 let server_start = parse_server_start(raw);
                 let current = current_session(raw, std::env::var("TMUX").ok().as_deref());
@@ -522,6 +529,21 @@ pub fn parse_server_start(raw: &str) -> i64 {
         .unwrap_or(0)
 }
 
+/// Resolves the state to show for a pane from its hook-reported state, background
+/// and cron counts, and the live Claude Code session status when a session file matched.
+pub fn resolve_state(hook: AgentState, background: u32, cron: u32, session: Option<SessionStatus>) -> AgentState {
+    match session {
+        Some(SessionStatus::Busy) if hook == AgentState::Waiting => AgentState::Waiting,
+        Some(SessionStatus::Busy) => AgentState::Working,
+        Some(SessionStatus::Waiting) => AgentState::Waiting,
+        Some(SessionStatus::Shell) => AgentState::Watching,
+        Some(SessionStatus::Idle) if cron > 0 => AgentState::Watching,
+        Some(SessionStatus::Idle) => AgentState::Done,
+        None if hook == AgentState::Done && (background > 0 || cron > 0) => AgentState::Watching,
+        None => hook,
+    }
+}
+
 /// Collects panes whose `@rolomux_agent_state` parses, grouped by window id (field 8),
 /// in output order.
 pub fn parse_agents(raw: &str) -> HashMap<String, Vec<AgentPane>> {
@@ -533,21 +555,106 @@ pub fn parse_agents(raw: &str) -> HashMap<String, Vec<AgentPane>> {
         }
         if let Some(reported_state) = AgentState::parse(f[10]) {
             let background: u32 = f[12].parse().unwrap_or(0);
-            let state = if reported_state == AgentState::Done && background > 0 { AgentState::Working } else { reported_state };
+            let cron: u32 = f[18].parse().unwrap_or(0);
+            let state = resolve_state(reported_state, background, cron, None);
             agents.entry(f[8].to_string()).or_default().push(AgentPane {
                 pane_id: f[9].to_string(),
                 state,
                 reported_state,
                 path: f[11].to_string(),
                 background,
+                cron,
                 since: f[13].parse().unwrap_or(0),
                 title: f[14].to_string(),
                 pane_index: f[15].parse().unwrap_or(0),
-                note: f[17].to_string(),
+                note: f[19].to_string(),
             });
         }
     }
     agents
+}
+
+/// A pane's identity and location, as needed to match Claude Code session files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneLocation {
+    pub pane_id: String,
+    pub pane_pid: u32,
+    pub window_id: String,
+    pub path: String,
+    pub pane_index: u32,
+}
+
+/// Every pane with a parsable `pane_pid`, in output order.
+pub fn parse_pane_locations(raw: &str) -> Vec<PaneLocation> {
+    raw.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.splitn(FIELDS, '\u{1f}').collect();
+            if f.len() != FIELDS {
+                return None;
+            }
+            Some(PaneLocation {
+                pane_id: f[9].to_string(),
+                pane_pid: f[17].parse().ok()?,
+                window_id: f[8].to_string(),
+                path: f[11].to_string(),
+                pane_index: f[15].parse().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// Folds Claude Code session files into the hook-derived agents: a matched
+/// session overrides the hook state and `since`, and panes with no hook state
+/// are added as discovered agents. `descends(pid, pane_pid)` tells whether a
+/// session's process lives in the pane's process tree; the newest such claimant wins.
+pub fn merge_sessions(
+    agents: &mut HashMap<String, Vec<AgentPane>>,
+    panes: &[PaneLocation],
+    sessions: &HashMap<String, Vec<ClaudeSession>>,
+    descends: impl Fn(u32, u32) -> bool,
+) {
+    for pane in panes {
+        let Some(session) = sessions
+            .get(&pane.pane_id)
+            .into_iter()
+            .flatten()
+            .filter(|s| descends(s.pid, pane.pane_pid))
+            .max_by_key(|s| s.started_at)
+        else {
+            continue;
+        };
+        let window = agents.entry(pane.window_id.clone()).or_default();
+        if let Some(agent) = window.iter_mut().find(|a| a.pane_id == pane.pane_id) {
+            agent.state = resolve_state(agent.reported_state, agent.background, agent.cron, Some(session.status));
+            if session.status != SessionStatus::Shell {
+                agent.background = 0;
+            }
+            if session.since > 0 {
+                agent.since = session.since;
+            }
+            if !session.title.is_empty() {
+                agent.title = session.title.clone();
+            }
+        } else {
+            let reported_state = match session.status {
+                SessionStatus::Busy => AgentState::Working,
+                SessionStatus::Waiting => AgentState::Waiting,
+                SessionStatus::Idle | SessionStatus::Shell => AgentState::Done,
+            };
+            window.push(AgentPane {
+                pane_id: pane.pane_id.clone(),
+                state: resolve_state(reported_state, 0, 0, Some(session.status)),
+                reported_state,
+                path: pane.path.clone(),
+                background: 0,
+                cron: 0,
+                since: session.since,
+                note: String::new(),
+                title: session.title.clone(),
+                pane_index: pane.pane_index,
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -721,9 +828,9 @@ mod tests {
         // Fields separated by the unit separator \x1f; one line per window.
         // Trailing field is #{window_id}; #{session_id} is second-to-last.
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let sessions = parse_windows(raw);
         assert_eq!(
@@ -753,9 +860,9 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u
     #[test]
     fn parse_windows_populates_one_session_id_per_session() {
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}my logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let sessions = parse_windows(raw);
         assert_eq!(sessions.len(), 2, "two sessions, ids collapse per-session not per-window");
@@ -790,8 +897,8 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@3\u{1f}%0\u
     }
 
     const SAMPLE: &str = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
 
     #[test]
@@ -800,8 +907,8 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u
         // (backslash-zero-three-seven), with records still newline-separated.
         // This is the exact shape from a real 3.5a field report.
         let escaped =
-            "0\\0371782948598\\0371782748885\\0371\\0371\\0372.1.198\\0371\\037$0\\037@1\\037%0\\037\\037/p\\037\\037\\037\\037\\037\\037\n\
-             0\\0371782948598\\0371782748885\\0371\\0372\\037zsh\\0370\\037$0\\037@2\\037%1\\037\\037/p\\037\\037\\037\\037\\037\\037\n";
+            "0\\0371782948598\\0371782748885\\0371\\0371\\0372.1.198\\0371\\037$0\\037@1\\037%0\\037\\037/p\\037\\037\\037\\037\\037\\037\\037\\037\n\
+             0\\0371782948598\\0371782748885\\0371\\0372\\037zsh\\0370\\037$0\\037@2\\037%1\\037\\037/p\\037\\037\\037\\037\\037\\037\\037\\037\n";
         let normalized = normalize_separators(escaped);
         assert!(normalized.contains('\u{1f}'), "escape converted to real separator");
         assert!(!normalized.contains("\\037"), "no literal escape remains");
@@ -818,7 +925,7 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u
     #[test]
     fn normalize_separators_passes_raw_byte_form_through_unallocated() {
         // tmux versions that emit the raw 0x1F byte are borrowed, not copied.
-        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}";
+        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%0\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}";
         assert!(matches!(normalize_separators(raw), std::borrow::Cow::Borrowed(_)));
         let sessions = parse_windows(&normalize_separators(raw));
         assert_eq!(sessions.len(), 1);
@@ -875,8 +982,8 @@ scratch\u{1f}50\u{1f}5\u{1f}0\u{1f}0\u{1f}shell\u{1f}1\u{1f}$8\u{1f}@2\u{1f}%0\u
     #[test]
     fn pane_rows_of_one_window_yield_one_window() {
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let sessions = parse_windows(raw);
         assert_eq!(sessions.len(), 1);
@@ -885,7 +992,7 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u
 
     #[test]
     fn agent_state_containing_separator_keeps_window_and_is_not_an_agent() {
-        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}wait\u{1f}ing\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\n";
+        let raw = "work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}wait\u{1f}ing\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\n";
         let sessions = parse_windows(raw);
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].windows.len(), 1);
@@ -896,18 +1003,18 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u
     #[test]
     fn parse_agents_keeps_only_panes_with_a_known_state() {
         let raw = "\
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}waiting\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}working\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%3\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%4\u{1f}bogus\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
-work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%1\u{1f}waiting\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%2\u{1f}working\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%3\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}%4\u{1f}bogus\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
+work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1f}\u{1f}/p\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}
 ";
         let agents = parse_agents(raw);
         assert_eq!(
             agents["@1"],
             vec![
-                AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 },
-                AgentPane { pane_id: "%2".into(), state: AgentState::Working, reported_state: AgentState::Working, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 },
+                AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 },
+                AgentPane { pane_id: "%2".into(), state: AgentState::Working, reported_state: AgentState::Working, path: "/p".into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 },
             ]
         );
         assert!(!agents.contains_key("@2"));
@@ -915,19 +1022,25 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
     }
 
     fn agent_line(pane: &str, state: &str, bg: &str, note: &str) -> String {
-        format!("work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}{pane}\u{1f}{state}\u{1f}/p\u{1f}{bg}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}{note}\n")
+        format!("work\u{1f}100\u{1f}10\u{1f}1\u{1f}0\u{1f}editor\u{1f}1\u{1f}$3\u{1f}@1\u{1f}{pane}\u{1f}{state}\u{1f}/p\u{1f}{bg}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}{note}\n")
+    }
+
+    fn with_field(line: &str, index: usize, value: &str) -> String {
+        let mut f: Vec<&str> = line.trim_end_matches('\n').split('\u{1f}').collect();
+        f[index] = value;
+        format!("{}\n", f.join("\u{1f}"))
     }
 
     #[test]
     fn parse_agents_reads_since_and_treats_bad_values_as_unknown() {
-        let line = |since: &str| agent_line("%1", "waiting", "", "n").replace("\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}n", &format!("\u{1f}{since}\u{1f}\u{1f}\u{1f}\u{1f}n"));
+        let line = |since: &str| with_field(&agent_line("%1", "waiting", "", "n"), 13, since);
         assert_eq!(parse_agents(&line("1700000000"))["@1"][0].since, 1_700_000_000);
         assert_eq!(parse_agents(&line("soon"))["@1"][0].since, 0);
     }
 
     #[test]
     fn parse_agents_reads_pane_index() {
-        let raw = agent_line("%1", "waiting", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", "\u{1f}\u{1f}2\u{1f}\u{1f}\n");
+        let raw = with_field(&agent_line("%1", "waiting", "", ""), 15, "2");
         assert_eq!(parse_agents(&raw)["@1"][0].pane_index, 2);
     }
 
@@ -935,15 +1048,15 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
     fn gather_parse_lists_every_pane_with_index() {
         let raw = format!(
             "{}{}",
-            agent_line("%1", "waiting", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", "\u{1f}\u{1f}0\u{1f}\u{1f}\n"),
-            agent_line("%2", "", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", "\u{1f}\u{1f}1\u{1f}\u{1f}\n"),
+            with_field(&agent_line("%1", "waiting", "", ""), 15, "0"),
+            with_field(&agent_line("%2", "", "", ""), 15, "1"),
         );
         assert_eq!(parse_panes(&raw), vec![("work".to_string(), 0, 0, "%1".to_string()), ("work".to_string(), 0, 1, "%2".to_string())]);
     }
 
     #[test]
     fn gather_parse_reads_server_start() {
-        let with = |start: &str| agent_line("%1", "", "", "").replace("\u{1f}\u{1f}\u{1f}\u{1f}\n", &format!("\x1f\x1f0\x1f{start}\x1f\n"));
+        let with = |start: &str| with_field(&agent_line("%1", "", "", ""), 16, start);
         assert_eq!(parse_server_start(&with("1700000000")), 1_700_000_000);
         assert_eq!(parse_server_start(&with("soon")), 0);
     }
@@ -956,9 +1069,23 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
 
     #[test]
     fn parse_agents_reads_title_between_since_and_note() {
-        let raw = agent_line("%1", "waiting", "", "n").replace("\u{1f}\u{1f}\u{1f}\u{1f}n", "\u{1f}fix-login\u{1f}\u{1f}\u{1f}n");
+        let raw = with_field(&agent_line("%1", "waiting", "", "n"), 14, "fix-login");
         let p = &parse_agents(&raw)["@1"][0];
         assert_eq!((p.title.as_str(), p.note.as_str()), ("fix-login", "n"));
+    }
+
+    #[test]
+    fn parse_agents_reads_cron_and_treats_bad_values_as_zero() {
+        let cron = |v: &str| parse_agents(&with_field(&agent_line("%1", "waiting", "", ""), 18, v))["@1"][0].cron;
+        assert_eq!((cron("2"), cron(""), cron("x")), (2, 0, 0));
+    }
+
+    #[test]
+    fn done_with_cron_and_idle_session_is_watching_through_merge() {
+        let raw = with_field(&agent_line("%1", "done", "", "n"), 18, "1");
+        let mut agents = parse_agents(&raw);
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions_of(vec![claude(10, "%1", SessionStatus::Idle, 1)]), |a, b| a == b);
+        assert_eq!((agents["@1"][0].state, agents["@1"][0].cron), (AgentState::Watching, 1));
     }
 
     #[test]
@@ -969,11 +1096,166 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
     }
 
     #[test]
-    fn done_with_background_counts_as_working_but_keeps_reported_state() {
+    fn done_with_background_counts_as_watching_but_keeps_reported_state() {
         let p = &parse_agents(&agent_line("%1", "done", "2", ""))["@1"][0];
-        assert_eq!((p.state, p.reported_state), (AgentState::Working, AgentState::Done));
+        assert_eq!((p.state, p.reported_state), (AgentState::Watching, AgentState::Done));
         let idle = &parse_agents(&agent_line("%1", "done", "0", ""))["@1"][0];
         assert_eq!(idle.state, AgentState::Done);
+    }
+
+    fn pane_loc(id: &str, pane_pid: u32, window: &str, index: u32) -> PaneLocation {
+        PaneLocation { pane_id: id.into(), pane_pid, window_id: window.into(), path: "/w".into(), pane_index: index }
+    }
+
+    fn claude(pid: u32, pane: &str, status: SessionStatus, started_at: i64) -> crate::claude_session::ClaudeSession {
+        crate::claude_session::ClaudeSession { pid, pane_id: pane.into(), status, since: 500 + pid as i64, title: format!("t{pid}"), started_at }
+    }
+
+    fn hook_pane(id: &str, state: AgentState, bg: u32) -> AgentPane {
+        AgentPane { pane_id: id.into(), state: resolve_state(state, bg, 0, None), reported_state: state, path: "/p".into(), background: bg, cron: 0, since: 7, note: "n".into(), title: String::new(), pane_index: 0 }
+    }
+
+    fn sessions_of(list: Vec<crate::claude_session::ClaudeSession>) -> HashMap<String, Vec<crate::claude_session::ClaudeSession>> {
+        let mut m: HashMap<String, Vec<_>> = HashMap::new();
+        for s in list {
+            m.entry(s.pane_id.clone()).or_default().push(s);
+        }
+        m
+    }
+
+    #[test]
+    fn parse_pane_locations_reads_pane_pid_and_skips_bad_pids() {
+        let line = |pane: &str, pid: &str| with_field(&with_field(&agent_line(pane, "", "", ""), 15, "3"), 17, pid);
+        let raw = format!("{}{}", line("%1", "4242"), line("%2", "x"));
+        assert_eq!(
+            parse_pane_locations(&raw),
+            vec![PaneLocation { pane_id: "%1".into(), pane_pid: 4242, window_id: "@1".into(), path: "/p".into(), pane_index: 3 }]
+        );
+    }
+
+    #[test]
+    fn merge_sessions_discovers_agents_without_hook_state() {
+        let mut agents = HashMap::new();
+        let sessions = sessions_of(vec![claude(10, "%1", SessionStatus::Busy, 1), claude(11, "%2", SessionStatus::Idle, 1), claude(12, "%3", SessionStatus::Waiting, 1), claude(13, "%4", SessionStatus::Shell, 1)]);
+        let panes = [pane_loc("%1", 10, "@1", 0), pane_loc("%2", 11, "@1", 1), pane_loc("%3", 12, "@2", 0), pane_loc("%4", 13, "@2", 1)];
+        merge_sessions(&mut agents, &panes, &sessions, |pid, pane_pid| pid == pane_pid);
+        let got = &agents["@1"];
+        assert_eq!(got[0], AgentPane { pane_id: "%1".into(), state: AgentState::Working, reported_state: AgentState::Working, path: "/w".into(), background: 0, cron: 0, since: 510, note: String::new(), title: "t10".into(), pane_index: 0 });
+        assert_eq!((got[1].state, got[1].reported_state, got[1].pane_index), (AgentState::Done, AgentState::Done, 1));
+        assert_eq!((agents["@2"][0].state, agents["@2"][0].reported_state), (AgentState::Waiting, AgentState::Waiting));
+        assert_eq!((agents["@2"][1].state, agents["@2"][1].reported_state), (AgentState::Watching, AgentState::Done));
+    }
+
+    #[test]
+    fn merge_sessions_overrides_stale_hook_state_and_takes_since_and_title() {
+        let mut agents = HashMap::from([("@1".to_string(), vec![hook_pane("%1", AgentState::Done, 2), hook_pane("%2", AgentState::Done, 0)])]);
+        let sessions = sessions_of(vec![claude(10, "%1", SessionStatus::Idle, 1), claude(11, "%2", SessionStatus::Busy, 1)]);
+        let panes = [pane_loc("%1", 10, "@1", 0), pane_loc("%2", 11, "@1", 1)];
+        merge_sessions(&mut agents, &panes, &sessions, |pid, pane_pid| pid == pane_pid);
+        let (a, b) = (&agents["@1"][0], &agents["@1"][1]);
+        assert_eq!((a.state, a.background, a.note.as_str(), a.since, a.title.as_str()), (AgentState::Done, 0, "n", 510, "t10"));
+        assert_eq!((b.state, b.reported_state), (AgentState::Working, AgentState::Done));
+        assert_eq!(a.background, 0);
+    }
+
+    #[test]
+    fn merge_sessions_keeps_hook_background_while_session_is_in_shell() {
+        let mut agents = HashMap::from([("@1".to_string(), vec![hook_pane("%1", AgentState::Done, 2)])]);
+        let sessions = sessions_of(vec![claude(10, "%1", SessionStatus::Shell, 1)]);
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions, |a, b| a == b);
+        assert_eq!(agents["@1"][0].background, 2);
+    }
+
+    #[test]
+    fn merge_sessions_keeps_hook_since_when_session_has_no_timestamp() {
+        let mut agents = HashMap::from([("@1".to_string(), vec![hook_pane("%1", AgentState::Done, 0)])]);
+        let hook_since = agents["@1"][0].since;
+        let mut s = claude(10, "%1", SessionStatus::Idle, 1);
+        s.since = 0;
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions_of(vec![s]), |a, b| a == b);
+        assert_eq!(agents["@1"][0].since, hook_since);
+    }
+
+    #[test]
+    fn merge_sessions_keeps_hook_title_when_session_has_none() {
+        let mut pane = hook_pane("%1", AgentState::Working, 0);
+        pane.title = "hooked".into();
+        let mut agents = HashMap::from([("@1".to_string(), vec![pane])]);
+        let mut s = claude(10, "%1", SessionStatus::Busy, 1);
+        s.title.clear();
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions_of(vec![s]), |a, b| a == b);
+        assert_eq!(agents["@1"][0].title, "hooked");
+    }
+
+    #[test]
+    fn merge_sessions_ignores_claimants_outside_the_pane_process_tree() {
+        let mut agents = HashMap::new();
+        let sessions = sessions_of(vec![claude(99, "%1", SessionStatus::Busy, 1)]);
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions, |_, _| false);
+        assert!(agents.is_empty());
+    }
+
+    #[test]
+    fn merge_sessions_attaches_a_pid_equal_to_the_pane_pid() {
+        let mut agents = HashMap::new();
+        let sessions = sessions_of(vec![claude(10, "%1", SessionStatus::Busy, 1)]);
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions, |pid, pane_pid| pid == pane_pid);
+        assert_eq!(agents["@1"].len(), 1);
+    }
+
+    #[test]
+    fn merge_sessions_matches_by_pane_id_after_a_session_rename() {
+        let mut agents = HashMap::new();
+        let sessions = sessions_of(vec![claude(10, "%5", SessionStatus::Busy, 1)]);
+        merge_sessions(&mut agents, &[pane_loc("%5", 10, "@1", 0)], &sessions, |a, b| a == b);
+        assert_eq!(agents["@1"][0].pane_id, "%5");
+    }
+
+    #[test]
+    fn merge_sessions_prefers_the_newest_descending_claimant() {
+        let mut agents = HashMap::new();
+        let sessions = sessions_of(vec![claude(20, "%1", SessionStatus::Idle, 1), claude(21, "%1", SessionStatus::Busy, 9), claude(22, "%1", SessionStatus::Waiting, 99)]);
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions, |pid, _| pid != 22);
+        assert_eq!(agents["@1"][0].state, AgentState::Working);
+    }
+
+    #[test]
+    fn merge_sessions_with_no_sessions_changes_nothing() {
+        let mut agents = HashMap::from([("@1".to_string(), vec![hook_pane("%1", AgentState::Working, 0)])]);
+        let before = agents.clone();
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &HashMap::new(), |_, _| true);
+        assert_eq!(agents, before);
+    }
+
+    #[test]
+    fn resolve_state_follows_the_session_status_table() {
+        use AgentState::*;
+        use SessionStatus as S;
+        let cases = [
+            ((Waiting, 0, 0, S::Busy), Waiting),
+            ((Working, 0, 0, S::Busy), Working),
+            ((Done, 0, 0, S::Busy), Working),
+            ((Done, 0, 0, S::Waiting), Waiting),
+            ((Working, 0, 0, S::Shell), Watching),
+            ((Done, 0, 0, S::Shell), Watching),
+            ((Done, 0, 1, S::Idle), Watching),
+            ((Done, 2, 0, S::Idle), Done),
+            ((Working, 0, 0, S::Idle), Done),
+            ((Waiting, 0, 0, S::Idle), Done),
+        ];
+        for ((hook, bg, cron, status), want) in cases {
+            assert_eq!(resolve_state(hook, bg, cron, Some(status)), want, "{hook:?} bg={bg} cron={cron} {status:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_state_without_a_session_file_trusts_the_hook() {
+        use AgentState::*;
+        assert_eq!(resolve_state(Done, 2, 0, None), Watching);
+        assert_eq!(resolve_state(Done, 0, 1, None), Watching);
+        assert_eq!(resolve_state(Done, 0, 0, None), Done);
+        assert_eq!(resolve_state(Working, 2, 1, None), Working);
+        assert_eq!(resolve_state(Waiting, 2, 1, None), Waiting);
     }
 
     #[test]

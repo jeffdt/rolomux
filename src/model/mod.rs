@@ -1106,7 +1106,7 @@ mod tests {
             windows
                 .into_iter()
                 .map(|(id, ps)| {
-                    (id.to_string(), ps.into_iter().map(|(p, st)| AgentPane { pane_id: p.into(), state: st, reported_state: st, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 }).collect())
+                    (id.to_string(), ps.into_iter().map(|(p, st)| AgentPane { pane_id: p.into(), state: st, reported_state: st, path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 }).collect())
                 })
                 .collect(),
         );

@@ -30,7 +30,7 @@ impl Section {
             _ if row.dormant => (layout != AgentLayout::Flat).then_some(Self::Dormant),
             _ if row.stale => Some(Self::Stale),
             AgentLayout::States => Some(Self::State(row.state)),
-            AgentLayout::Attention if row.state == AgentState::Working => Some(Self::State(AgentState::Working)),
+            AgentLayout::Attention if matches!(row.state, AgentState::Working | AgentState::Watching) => Some(Self::State(AgentState::Working)),
             AgentLayout::Attention => Some(Self::NeedsAttention),
             AgentLayout::Flat => None,
         }
@@ -41,6 +41,7 @@ impl Section {
             Self::Pinned => "PINNED",
             Self::State(AgentState::Waiting) => "BLOCKED",
             Self::State(AgentState::Done) => "DONE",
+            Self::State(AgentState::Watching) => "WATCHING",
             Self::State(AgentState::Working) => "WORKING",
             Self::NeedsAttention => "NEEDS ATTENTION",
             Self::Stale => "STALE",
@@ -143,7 +144,7 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
     let working = row.state == AgentState::Working && !row.dormant;
-    spans.push(Span::styled(if working { spinner } else { AGENT_GLYPH }, Style::default().fg(color)));
+    spans.push(Span::styled(if working { spinner } else { agent_glyph(row.state) }, Style::default().fg(color)));
     spans.push(Span::raw(" "));
     if lead.here {
         spans.push(Span::styled(if row.here { "● " } else { "  " }, Style::default().fg(color)));
@@ -168,7 +169,7 @@ fn detail_lines(row: Option<&AgentRow>, width: usize) -> Vec<Line<'static>> {
     let label = match row.state {
         AgentState::Waiting => "asks",
         AgentState::Done => "said",
-        AgentState::Working if row.background > 0 => "said",
+        AgentState::Watching => "said",
         AgentState::Working => "you",
     };
     let mut lines = wrapped.into_iter();
@@ -242,8 +243,8 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
                 items.push(ListItem::new(Line::from("")));
             }
             if let Some(section) = section.filter(|s| current != Some(*s)) {
-                if section == Section::State(AgentState::Working) {
-                    working_start = Some(items.len());
+                if matches!(section, Section::State(AgentState::Working | AgentState::Watching)) {
+                    working_start.get_or_insert(items.len());
                 }
                 if current.is_some() {
                     items.push(ListItem::new(Line::from("")));
@@ -289,7 +290,7 @@ mod tests {
     use ratatui::Terminal;
 
     fn pane(id: &str, state: AgentState, path: &str) -> AgentPane {
-        AgentPane { pane_id: id.into(), state, reported_state: state, path: path.into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0 }
+        AgentPane { pane_id: id.into(), state, reported_state: state, path: path.into(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 }
     }
 
     fn state_with(agents: Vec<(&str, Vec<AgentPane>)>) -> PickerState {
@@ -374,8 +375,8 @@ mod tests {
     #[test]
     fn rows_are_numbered_in_display_order_and_overflow_is_blank() {
         let buf = render(&mixed(), None);
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains(&format!("│1 {AGENT_GLYPH} beta")));
-        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("│2 {AGENT_GLYPH} gamma")));
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1 ? beta"));
+        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains("│2 ✓ gamma"));
         assert!(still(&text_of(&buf)[row_with(&buf, "alpha") as usize]).contains("│3 · alpha"), "working rows spin");
         let many = state_with((0..11).map(|i| (Box::leak(format!("s{i:02}").into_boxed_str()) as &str, vec![pane("%1", AgentState::Working, "/p")])).collect());
         let buf = render_sized(&many, 40);
@@ -408,8 +409,8 @@ mod tests {
         for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
             let buf = render(&with_layout(layout), None);
             let y = row_with(&buf, "gamma");
-            assert!(text_of(&buf)[y as usize].contains(&format!("{AGENT_GLYPH} gamma")), "{layout:?}");
-            let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == AGENT_GLYPH).unwrap();
+            assert!(text_of(&buf)[y as usize].contains("✓ gamma"), "{layout:?}");
+            let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "✓").unwrap();
             assert_eq!(buf[(x, y)].fg, Color::Yellow, "{layout:?}");
         }
     }
@@ -432,10 +433,10 @@ mod tests {
         let beta_line = &text_of(&buf)[beta_y as usize];
         let beta_x = beta_line[..beta_line.find("beta").unwrap()].chars().count() as u16;
         assert_eq!(buf[(beta_x, beta_y)].fg, Color::Reset, "other sessions are white like their windows");
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains(&format!("│1 {AGENT_GLYPH}   beta")), "other rows reserve the dot slot");
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1 ?   beta"), "other rows reserve the dot slot");
         st.agents_layout = AgentLayout::Flat;
         let buf = render(&st, None);
-        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains(&format!("{AGENT_GLYPH} ● gamma")));
+        assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains("✓ ● gamma"));
     }
 
     #[test]
@@ -443,7 +444,7 @@ mod tests {
         let mut st = mixed_from_gamma();
         st.current_session = Some("elsewhere".into());
         let buf = render(&st, None);
-        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains(&format!("│1 {AGENT_GLYPH} beta")));
+        assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1 ? beta"));
     }
 
     #[test]
@@ -709,7 +710,7 @@ mod tests {
         park_selected(&mut st);
         let buf = render(&st, None);
         let y = row_with(&buf, "DORMANT") + 1;
-        for symbol in ["│", AGENT_GLYPH] {
+        for symbol in ["│", "?"] {
             let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == symbol).unwrap();
             assert_eq!(buf[(x, y)].fg, Color::DarkGray, "{symbol}");
         }
@@ -740,8 +741,82 @@ mod tests {
         let _clock = crate::ui::tests::freeze_clock(10_000);
         let buf = render(&with_stale(AgentLayout::States), None);
         let y = row_with(&buf, "STALE") + 1;
-        let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == AGENT_GLYPH).unwrap();
+        let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "✓").unwrap();
         assert_eq!(buf[(x, y)].fg, Color::Yellow);
+    }
+
+    fn with_watching(layout: AgentLayout) -> PickerState {
+        let mut st = state_with(vec![
+            ("alpha", vec![pane("%1", AgentState::Working, "/a")]),
+            ("beta", vec![pane("%2", AgentState::Waiting, "/b")]),
+            ("gamma", vec![pane("%3", AgentState::Done, "/g")]),
+            ("delta", vec![AgentPane { since: 1, ..pane("%4", AgentState::Watching, "/d") }]),
+        ]);
+        st.agents_layout = layout;
+        st.stale_after_hours = 1;
+        st.now = 10_000;
+        st
+    }
+
+    #[test]
+    fn watching_row_shows_blue_hollow_glyph_under_its_own_header_in_states_layout() {
+        let _clock = crate::ui::tests::freeze_clock(10_000);
+        let buf = render(&with_watching(AgentLayout::States), None);
+        let (b, d, w, wk) = (row_with(&buf, "BLOCKED"), row_with(&buf, "DONE"), row_with(&buf, "WATCHING"), row_with(&buf, "WORKING"));
+        assert!(b < d && d < w && w < wk);
+        assert_eq!(wk, w + 3, "header, one row, blank, then WORKING");
+        let y = row_with(&buf, "delta");
+        assert_eq!(y, w + 1);
+        let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "◌").unwrap();
+        assert_eq!(buf[(x, y)].fg, Color::Blue);
+        assert!(!text_of(&buf).join("\n").contains("STALE"));
+    }
+
+    #[test]
+    fn watching_section_header_is_blue_and_working_stays_pinned_to_the_bottom() {
+        let _clock = crate::ui::tests::freeze_clock(10_000);
+        let buf = render(&with_watching(AgentLayout::States), None);
+        let y = row_with(&buf, "WATCHING");
+        let x = text_of(&buf)[y as usize].chars().position(|c| c == 'W').unwrap() as u16;
+        assert_eq!(buf[(x, y)].fg, Color::Blue);
+        assert!(row_with(&buf, "BLOCKED") + 4 < y, "watching is pushed down with working");
+    }
+
+    #[test]
+    fn watching_rows_sit_with_working_rows_in_attention_layout() {
+        let _clock = crate::ui::tests::freeze_clock(10_000);
+        let buf = render(&with_watching(AgentLayout::Attention), None);
+        let text = text_of(&buf).join("\n");
+        assert!(!text.contains("WATCHING") && text.matches("WORKING").count() == 1);
+        let (w, d) = (row_with(&buf, "WORKING"), row_with(&buf, "delta"));
+        assert!(row_with(&buf, "gamma") < w && w < d);
+        let x = (0..buf.area.width).find(|x| buf[(*x, d)].symbol() == "◌").unwrap();
+        assert_eq!(buf[(x, d)].fg, Color::Blue);
+    }
+
+    #[test]
+    fn watching_rows_never_spin() {
+        let mut st = with_watching(AgentLayout::States);
+        for _ in 0..10 {
+            st.backdate_blink(std::time::Duration::from_millis(120));
+            let buf = render(&st, None);
+            let line = &text_of(&buf)[row_with(&buf, "delta") as usize];
+            assert!(line.contains("◌ delta") && !line.contains(|c| "·✢✳✶✻✽".contains(c)), "{line}");
+        }
+    }
+
+    #[test]
+    fn hide_working_toggle_hides_watching_rows() {
+        let mut st = with_watching(AgentLayout::States);
+        st.toggle_agent_hide_working();
+        let text = text_of(&render(&st, None)).join("\n");
+        assert!(!text.contains("delta") && !text.contains("WATCHING") && text.contains("gamma"));
+    }
+
+    #[test]
+    fn watching_note_label_is_said() {
+        let st = state_with(vec![("alpha", vec![noted("%1", AgentState::Watching, "/a", 0, "Waiting on CI.")])]);
+        assert_eq!(detail_lines(&render(&st, None)).0, "said   Waiting on CI.");
     }
 
     #[test]
@@ -797,10 +872,12 @@ mod tests {
     }
 
     #[test]
-    fn working_label_is_you_or_said_with_background() {
+    fn working_label_is_you_and_watching_label_is_said() {
         let st = state_with(vec![("alpha", vec![noted("%1", AgentState::Working, "/a", 0, "Do it.")])]);
         assert_eq!(detail_lines(&render(&st, None)).0, "you    Do it.");
         let st = state_with(vec![("alpha", vec![noted("%1", AgentState::Working, "/a", 2, "Do it.")])]);
+        assert_eq!(detail_lines(&render(&st, None)).0, "you    Do it.");
+        let st = state_with(vec![("alpha", vec![noted("%1", AgentState::Watching, "/a", 2, "Do it.")])]);
         assert_eq!(detail_lines(&render(&st, None)).0, "said   Do it.");
     }
 

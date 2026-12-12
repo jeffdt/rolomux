@@ -177,11 +177,6 @@ Press `d` again on a dormant session to mark it active again.
 
 Think of this as one more tool in your kit to keep your workbench clear and your focus intact.
 
-#### Marking dormant from the command line
-
-Scripts and agents can set the same flags without opening the picker: `rolomux sleep <session>` or `rolomux sleep <session>:<window>` (the window by index or name), and `rolomux wake` with the same targets to clear them.
-Session and window flags stay independent, just as with `d` in the picker.
-
 #### Cycling without the picker
 
 `rolomux --next` and `rolomux --prev` switch straight to the next or previous non-dormant session in picker order, wrapping around at the ends, without opening the popup.
@@ -205,10 +200,10 @@ If the repeat window closes before your next tap, raise tmux's `repeat-time` (50
 
 ![rolomux agent view: every agent grouped by state with what each one asks or said, then a jump straight to the one waiting on you](docs/images/agents.gif)
 
-rolomux shows a `✻` for each CLI agent on its window and session rows: red when the agent is waiting on you, yellow when it's done and it's your move, and blue while it's working.
+rolomux shows a badge for each CLI agent on its window and session rows: a red `?` when the agent is waiting on you, a yellow `✓` when it's done and it's your move, a blue `◌` when it has ended its turn but background work or a scheduled task will wake it (watching, no need for you), and a blue `✻` while it's working.
 Agents in dormant sessions, windows or parked panes show a gray badge instead. Turn the badges off with the **Agent badges** setting.
 
-Press `a` for the agent view, which lists every agent pane grouped by state, newest in its state first, or open it directly with a tmux bind such as `bind a display-popup -E -B -w 84 -h 60% "exec rolomux --agents"`. `s` sorts oldest first instead, `g` cycles to a needs-attention layout (blocked and done together) and then one flat list in that order, `d` parks (or unparks) the selected agent, which comes back on its own once it changes state, and `w` hides agents that are working so only the ones waiting on you are listed; `s`, `g` and `w` are remembered. `p` pins (or unpins) the selected agent: pinned agents stay at the top with the first numbers, through focus mode, parking and `w`. With the Stale after setting on, blocked or done agents untouched for longer than it move to a STALE section near the bottom, still listed and numbered. The view refreshes every 2 seconds, so agents move between sections as their state changes; it holds off for a few seconds after each keypress so rows don't shift while you navigate, and `r` reloads right away. A `●` marks the window you opened it from. Working agents twinkle, and in the grouped layouts they sit at the bottom of the view, apart from the ones that need you.
+Press `a` for the agent view, which lists every agent pane grouped by state, newest in its state first, or open it directly with a tmux bind such as `bind a display-popup -E -B -w 84 -h 60% "exec rolomux --agents"`. `s` sorts oldest first instead, `g` cycles to a needs-attention layout (blocked and done together) and then one flat list in that order, `d` parks (or unparks) the selected agent, which comes back on its own once it changes state, and `w` hides agents that are working or watching so only the ones waiting on you are listed; `s`, `g` and `w` are remembered. `p` pins (or unpins) the selected agent: pinned agents stay at the top with the first numbers, through focus mode, parking and `w`. With the Stale after setting on, blocked or done agents untouched for longer than it move to a STALE section near the bottom, still listed and numbered. The view refreshes every 2 seconds, so agents move between sections as their state changes; it holds off for a few seconds after each keypress so rows don't shift while you navigate, and `r` reloads right away. A `●` marks the window you opened it from. Working agents twinkle, and in the grouped layouts they sit at the bottom of the view, apart from the ones that need you, with watching agents (a WATCHING section, which never goes stale) just above them.
 Focus mode works there the same as in the tree: `f` hides parked agents and agents in dormant sessions and windows, which otherwise drop to a DORMANT section at the bottom of the list (listed dimmed), and `⇧F` peeks. If focus mode is hiding an agent that's waiting on you, the footer says so in red, for example `1 blocked`.
 
 | Grouped by state (default) | Flat, `g` twice |
@@ -217,7 +212,7 @@ Focus mode works there the same as in the tree: `f` hides parked agents and agen
 
 Any agent can opt in by setting a tmux pane option from its hooks, which requires tmux 3.1+: `tmux set -p -t "$TMUX_PANE" @rolomux_agent_state waiting|done|working`. Clear it with `tmux set -pu -t "$TMUX_PANE" @rolomux_agent_state`. Optionally set `@rolomux_agent_since` to the Unix time the state began, `@rolomux_agent_note` to a one-line note, `@rolomux_agent_bg` to a count of running background tasks, and `@rolomux_agent_title` to a name shown in place of the window name.
 
-For Claude Code, the agent view also shows a short note for the selected agent (what it asks, what it said, or your last prompt), how long each agent has been in its state, marks agents with background tasks running, and names a session you renamed with `/rename` by that title (it updates on your next prompt). Install the hook script and merge its hooks into `~/.claude/settings.json` (needs `jq`; your other hooks are kept, a backup is saved as `settings.json.bak`, nothing changes if a step fails, and rerunning it upgrades in place):
+Claude Code sessions running in tmux appear in the agent view on their own, with no setup, in the right state (including sessions you renamed or moved between tmux sessions). Each shows how long it has been in its state and any title you gave it with `/rename`. The hook script below is optional and adds a short note for the selected agent (what it asks, what it said, or your last prompt), a marker for agents with background tasks running, and detection of agents waiting on a scheduled task. Install the hook script and merge its hooks into `~/.claude/settings.json` (needs `jq`; your other hooks are kept, a backup is saved as `settings.json.bak`, nothing changes if a step fails, and rerunning it upgrades in place):
 
 ```sh
 base=https://raw.githubusercontent.com/jeffdt/rolomux/main/contrib/claude-code
@@ -237,7 +232,7 @@ rm -f "$s.rolomux-hooks" "$s.new"
 ```
 
 The script and hooks live in [`contrib/claude-code`](contrib/claude-code).
-Agents already running appear after their next hook fires, for example the next time you send them a prompt.
+Agents that report only through hooks (not Claude Code) appear after their next hook fires, for example the next time you send them a prompt.
 
 ### Settings
 

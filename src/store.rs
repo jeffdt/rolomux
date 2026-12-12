@@ -1,5 +1,5 @@
 use crate::model::{
-    CaretStyle, ColorPolicy, Group, HEADER_COLORS, Session,
+    CaretStyle, ColorPolicy, Group, HEADER_COLORS,
     SessionMetric, ensure_inbox_last, ensure_single_inbox,
 };
 use serde::Deserialize;
@@ -714,52 +714,6 @@ fn relocate_pane(
     found.cloned()
 }
 
-impl Config {
-    /// Marks a live session (`name`) or window (`name:window`, the window by
-    /// index or name) dormant or awake. Session and window flags stay
-    /// independent, exactly as the picker's `d` toggle treats them.
-    pub fn set_dormant(&mut self, live: &[Session], target: &str, dormant: bool) -> Result<(), String> {
-        let (session_name, window_spec) = match target.split_once(':') {
-            Some((s, w)) => (s, Some(w)),
-            None => (target, None),
-        };
-        let session = live
-            .iter()
-            .find(|s| s.name == session_name)
-            .ok_or_else(|| format!("no session named '{session_name}'"))?;
-        let Some(spec) = window_spec else {
-            self.dormant.retain(|n| n != session_name);
-            if dormant {
-                self.dormant.push(session_name.to_string());
-            }
-            return Ok(());
-        };
-        let by_index = spec.parse::<u32>().ok().and_then(|i| session.windows.iter().find(|w| w.index == i));
-        let window = match by_index {
-            Some(w) => w,
-            None => {
-                let mut named = session.windows.iter().filter(|w| w.name == spec);
-                match (named.next(), named.next()) {
-                    (Some(w), None) => w,
-                    (Some(_), Some(_)) => {
-                        return Err(format!("more than one window named '{spec}' in '{session_name}'; use its index"))
-                    }
-                    (None, _) => return Err(format!("no window '{spec}' in session '{session_name}'")),
-                }
-            }
-        };
-        self.dormant_windows.retain(|w| !(w.session == session_name && w.index == window.index));
-        if dormant {
-            self.dormant_windows.push(DormantWindow {
-                session: session_name.to_string(),
-                index: window.index,
-                id: window.id.clone(),
-            });
-        }
-        Ok(())
-    }
-}
-
 fn dedup_preserving_order(v: &mut Vec<String>) {
     let mut seen = HashSet::new();
     v.retain(|x| seen.insert(x.clone()));
@@ -778,52 +732,6 @@ pub fn config_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn live_sessions() -> Vec<Session> {
-        use crate::model::{test_support::{session_with_windows, win}, Window};
-        let windows = [(0, "nvim", "@1"), (1, "zsh", "@2"), (2, "zsh", "@3")]
-            .map(|(index, name, id)| Window { id: id.into(), ..win(index, name) });
-        vec![session_with_windows("work", 0, windows.to_vec())]
-    }
-
-    #[test]
-    fn set_dormant_marks_and_wakes_a_session_without_touching_its_windows() {
-        let live = live_sessions();
-        let mut cfg = Config::default();
-        cfg.set_dormant(&live, "work:1", true).unwrap();
-        cfg.set_dormant(&live, "work", true).unwrap();
-        cfg.set_dormant(&live, "work", true).unwrap();
-        assert_eq!(cfg.dormant, vec!["work".to_string()]);
-        cfg.set_dormant(&live, "work", false).unwrap();
-        assert!(cfg.dormant.is_empty());
-        assert_eq!(cfg.dormant_windows.len(), 1);
-    }
-
-    #[test]
-    fn set_dormant_resolves_a_window_by_index_or_unique_name() {
-        let live = live_sessions();
-        let mut cfg = Config::default();
-        cfg.set_dormant(&live, "work:nvim", true).unwrap();
-        cfg.set_dormant(&live, "work:2", true).unwrap();
-        cfg.set_dormant(&live, "work:2", true).unwrap();
-        assert_eq!(
-            cfg.dormant_windows,
-vec![dw("work", 0, "@1"), dw("work", 2, "@3")]
-        );
-        cfg.set_dormant(&live, "work:0", false).unwrap();
-        assert_eq!(cfg.dormant_windows.len(), 1);
-        assert!(cfg.dormant.is_empty());
-    }
-
-    #[test]
-    fn set_dormant_rejects_unknown_and_ambiguous_targets() {
-        let live = live_sessions();
-        let mut cfg = Config::default();
-        assert!(cfg.set_dormant(&live, "nope", true).is_err());
-        assert!(cfg.set_dormant(&live, "work:9", true).is_err());
-        assert!(cfg.set_dormant(&live, "work:zsh", true).unwrap_err().contains("use its index"));
-        assert!(cfg.dormant.is_empty() && cfg.dormant_windows.is_empty());
-    }
 
     #[test]
     fn missing_file_yields_defaults() {

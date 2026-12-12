@@ -327,6 +327,7 @@ pub fn ensure_inbox_last(groups: &mut Vec<Group>) {
 pub enum AgentState {
     Waiting,
     Done,
+    Watching,
     Working,
 }
 
@@ -348,7 +349,7 @@ pub struct AgentPane {
     /// tmux `#{pane_id}`, e.g. `"%42"`.
     pub pane_id: String,
     /// State shown for the pane: the reported state, except `done` with
-    /// background work running counts as `Working`.
+    /// background work or a timer pending counts as `Watching`.
     pub state: AgentState,
     /// What the agent set via `@rolomux_agent_state`, before background work is counted.
     pub reported_state: AgentState,
@@ -356,6 +357,8 @@ pub struct AgentPane {
     pub path: String,
     /// Background tasks the agent reported running.
     pub background: u32,
+    /// Scheduled cron jobs the agent reported pending.
+    pub cron: u32,
     /// Unix time the agent entered its reported state; 0 when unknown.
     pub since: i64,
     /// Free-text note the agent reported.
