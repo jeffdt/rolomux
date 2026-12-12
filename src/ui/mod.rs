@@ -443,6 +443,7 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     caret,
                     &window_agent_states(state, sess, &sess.windows[*wi]),
                     meta.width,
+                    state.moving_window().is_some_and(|m| m.session == sess.name && m.index == sess.windows[*wi].index),
                 ), raised));
             }
         }
@@ -528,8 +529,11 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
         .split(inner);
 
     let caret = caret_glyph(state);
+    let prompt_label = state
+        .moving_window()
+        .map_or_else(|| "search: ".to_string(), |w| format!("move window {} to session: ", w.name));
     let mut prompt_spans = vec![
-        Span::styled("search: ", Style::default().fg(DIM)),
+        Span::styled(prompt_label, Style::default().fg(DIM)),
         Span::raw(state.query.clone()),
     ];
     if let Some(c) = caret {
@@ -600,7 +604,7 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     let window_dormant = state.is_window_dormant(&sess.name, sess.windows[*wi].index);
                     let dormant = state.is_dormant(&sess.name) || window_dormant;
                     let dot_color = session_group_color(sess);
-                    items.push(window_item(&sess.windows[*wi], !next_is_window, selected, None, dormant, window_dormant, None, dot_color, None, false, caret, &window_agent_states(state, sess, &sess.windows[*wi]), meta.width));
+                    items.push(window_item(&sess.windows[*wi], !next_is_window, selected, None, dormant, window_dormant, None, dot_color, None, false, caret, &window_agent_states(state, sess, &sess.windows[*wi]), meta.width, false));
                 }
             }
         }
@@ -611,10 +615,14 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
     list_state.select(selected_line);
     frame.render_stateful_widget(list, chunks[1], &mut list_state);
 
-    let footer = Paragraph::new(vec![
-        footer_rule_line(chunks[2].width, state),
-        shortcut_hint_line(state, &search_footer_hint(state)),
-    ]);
+    let hint_line = match state.pending_window_move_warning() {
+        Some(warning) => Line::from(Span::styled(
+            warning,
+            Style::default().fg(WARNING).add_modifier(Modifier::BOLD),
+        )),
+        None => shortcut_hint_line(state, &search_footer_hint(state)),
+    };
+    let footer = Paragraph::new(vec![footer_rule_line(chunks[2].width, state), hint_line]);
     frame.render_widget(footer, chunks[2]);
 }
 
@@ -774,7 +782,7 @@ fn push_create_phantom_row(
     if let Some(win) = break_out {
         let win = Window { active: false, ..win.clone() };
         items.push(recede(
-            window_item(&win, true, false, Some(gutter_color), false, false, None, gutter_color, None, wide_numbering, None, &[], 0),
+            window_item(&win, true, false, Some(gutter_color), false, false, None, gutter_color, None, wide_numbering, None, &[], 0, false),
             raised,
         ));
     }
@@ -992,6 +1000,12 @@ fn command_footer_hint(state: &PickerState) -> String {
             _ => CREATE_SESSION_FOOTER_HINT.to_string(),
         };
     }
+    if state.moving_window().is_some() && state.pending_window_move_warning().is_none() {
+        return "\u{21b5} drop \u{b7} jk pick \u{b7} 1-0 jump \u{b7} / search \u{b7} Esc cancel".to_string();
+    }
+    if state.moving_session().is_some() && state.mode == Mode::Groups {
+        return "\u{21b5} drop \u{b7} jk pick group \u{b7} Esc cancel".to_string();
+    }
     if state.mode == Mode::Groups {
         return ALTITUDE_FOOTER_HINT.to_string();
     }
@@ -1009,6 +1023,9 @@ fn command_footer_hint(state: &PickerState) -> String {
 }
 
 fn search_footer_hint(state: &PickerState) -> String {
+    if state.moving_window().is_some() {
+        return "\u{2191}\u{2193} move \u{b7} \u{21b5} drop here \u{b7} Esc back".to_string();
+    }
     if state.focus_mode() {
         SEARCH_FOOTER_HINT.replace("⌃f focus", "⌃f show")
     } else {
@@ -1284,6 +1301,7 @@ fn window_item(
     caret: Option<&'static str>,
     agents: &[(AgentState, bool)],
     row_width: usize,
+    moving: bool,
 ) -> ListItem<'static> {
     // 4 leading spaces (not 2): the connector's tree glyph must land under the
     // parent session's expand glyph (issue #76), which itself shifted right by
@@ -1324,7 +1342,13 @@ fn window_item(
     }
     spans.push(Span::styled(connector.to_string(), secondary(selected)));
     spans.push(Span::styled(format!("{dot} "), dot_style));
-    spans.push(Span::styled(win.name.clone(), name_style));
+    if moving {
+        let locked = Style::default().fg(Color::Magenta);
+        spans.push(Span::styled(win.name.clone(), locked.add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(" \u{25c6} moving", locked));
+    } else {
+        spans.push(Span::styled(win.name.clone(), name_style));
+    }
     if let Some((glyph, color)) = swap_marker_glyph(swap_marker, selected) {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(glyph, Style::default().fg(color)));
@@ -1616,6 +1640,91 @@ mod tests {
             }
         }
         assert!(warning_red, "kill warning should render in WARNING (red), not the dim footer color");
+    }
+
+    fn locked_window_state(win_name: &str) -> PickerState {
+        let sessions = vec![
+            session_with_windows("work", 1, vec![win(0, "editor"), win(1, win_name)]),
+            session_with_windows("solo", 2, vec![win(0, "only")]),
+        ];
+        let cfg = Config {
+            groups: vec![Group { name: "ONLY".into(), members: vec!["work".into(), "solo".into()], inbox: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut st = PickerState::build(sessions, &cfg);
+        st.focus_session("work");
+        st.expand_session("work");
+        st.focus_window("work", 1);
+        st.start_move();
+        st
+    }
+
+    #[test]
+    fn draw_picker_marks_the_locked_window_as_moving() {
+        let mut st = locked_window_state("logs");
+        st.expand_session("work");
+        let buf = render_buf(&st);
+        let (y, x) = (0..buf.area.height)
+            .find_map(|y| find_text_x(&buf, y, "\u{25c6} moving").map(|x| (y, x)))
+            .expect("moving marker rendered");
+        assert!(find_text_x(&buf, y, "logs").is_some(), "marker is on the locked window's line");
+        assert_eq!(buf[(x, y)].style().fg, Some(Color::Magenta));
+    }
+
+    #[test]
+    fn draw_picker_shows_the_move_window_footer() {
+        let text = render_to_string(&locked_window_state("logs"));
+        assert!(text.contains("\u{21b5} drop \u{b7} jk pick \u{b7} 1-0 jump \u{b7} / search \u{b7} Esc cancel"));
+    }
+
+    #[test]
+    fn draw_groups_shows_the_move_session_footer() {
+        let mut st = grouped_state();
+        st.focus_session(&st.ordered()[0].name.clone());
+        st.start_move();
+        assert!(render_to_string(&st).contains("\u{21b5} drop \u{b7} jk pick group \u{b7} Esc cancel"));
+    }
+
+    #[test]
+    fn draw_search_while_locked_shows_the_armed_last_window_warning() {
+        let sessions = vec![
+            session_with_windows("work", 1, vec![win(0, "only")]),
+            session_with_windows("solo", 2, vec![win(0, "x")]),
+        ];
+        let cfg = Config {
+            groups: vec![Group { name: "ONLY".into(), members: vec!["work".into(), "solo".into()], inbox: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut st = PickerState::build(sessions, &cfg);
+        st.focus_session("work");
+        st.expand_session("work");
+        st.focus_window("work", 0);
+        st.start_move();
+        let mv = st.plan_window_drop("solo").unwrap();
+        st.arm_window_move(mv, 0);
+        st.enter_search();
+        assert!(render_to_string(&st).contains("\u{21b5} again to move last window, closes session \u{b7} Esc cancels"));
+    }
+
+    #[test]
+    fn draw_search_while_locked_shows_the_move_prompt() {
+        let mut st = locked_window_state("logs");
+        st.enter_search();
+        let text = render_to_string(&st);
+        assert!(text.contains("move window logs to session:"));
+        assert!(text.contains("drop here"));
+        assert!(!text.contains("search:"));
+    }
+
+    #[test]
+    fn move_footers_fit_the_84_columns_popup() {
+        let st = locked_window_state("twenty-char-name-xxx");
+        assert!(command_footer_hint(&st).chars().count() <= 78);
+        let sessions = vec![session_with_windows("twenty-char-session-", 1, vec![win(0, "a")])];
+        let mut st = PickerState::build(sessions, &Config::default());
+        st.focus_session("twenty-char-session-");
+        st.start_move();
+        assert!(command_footer_hint(&st).chars().count() <= 78);
     }
 
     #[test]

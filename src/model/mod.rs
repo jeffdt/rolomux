@@ -19,6 +19,9 @@ use settings::SettingsUiState;
 mod groups;
 use groups::PendingGroupDelete;
 
+mod move_mode;
+pub use move_mode::MovingWindow;
+
 mod quick_create;
 
 mod create;
@@ -94,6 +97,10 @@ pub struct PickerState {
     /// which row that index points at without changing the row count.
     /// `None` outside group altitude.
     altitude_origin: Option<(String, Option<u32>)>,
+    /// The window locked by `m` while the user picks a destination session.
+    moving_window: Option<MovingWindow>,
+    /// The session locked by `m` while the user picks a destination group.
+    moving_session: Option<String>,
     /// In-flight session/window rename buffer; `Some` while a rename is in progress.
     rename_edit: Option<String>,
     /// In-flight `⇧N` quick-create buffer; `Some` while naming a new empty
@@ -215,6 +222,8 @@ impl PickerState {
             group_cursor: 0,
             group_edit: None,
             altitude_origin: None,
+            moving_window: None,
+            moving_session: None,
             rename_edit: None,
             quick_create_edit: None,
             create_prompt: None,
@@ -709,12 +718,14 @@ impl PickerState {
     /// participate only when `number_dormant_sessions` is enabled. `None` if
     /// out of range.
     pub fn action_for_session_number(&self, n: usize) -> Option<Action> {
-        if n == 0 {
-            return None;
-        }
-        self.numbered_order()
-            .get(n - 1)
-            .map(|s| Action::SwitchSession(s.name.clone()))
+        self.session_name_for_number(n).map(Action::SwitchSession)
+    }
+
+    /// Name of the session at 1-based display number `n`, under the same
+    /// numbering as `action_for_session_number`. `None` if out of range.
+    pub fn session_name_for_number(&self, n: usize) -> Option<String> {
+        let idx = n.checked_sub(1)?;
+        self.numbered_order().get(idx).map(|s| s.name.clone())
     }
 
     /// Switch action for the next (`delta` 1) or previous (`delta` -1)

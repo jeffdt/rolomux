@@ -63,7 +63,9 @@ impl PickerState {
     /// The footer warning to show while a confirm is armed, or `None`.
     pub fn pending_window_move_warning(&self) -> Option<&'static str> {
         self.pending_window_move.as_ref().map(|p| {
-            if p.delta < 0 {
+            if p.delta == 0 {
+                "↵ again to move last window, closes session · Esc cancels"
+            } else if p.delta < 0 {
                 "⇧K again to move last window — closes session · Esc cancels"
             } else {
                 "⇧J again to move last window — closes session · Esc cancels"
@@ -214,7 +216,7 @@ impl PickerState {
     /// the inbox, so if `dest_gi` is itself the inbox, `effective_order`
     /// may already include `name` via that same fallback -- without the
     /// retain, `name` would be double-inserted.
-    fn cross_into_group(&mut self, src_gi: usize, dest_gi: usize, name: &str, append: bool) {
+    pub(super) fn cross_into_group(&mut self, src_gi: usize, dest_gi: usize, name: &str, append: bool) {
         self.groups[src_gi].members.retain(|m| m != name);
         let mut dest_order = self.effective_order(dest_gi);
         dest_order.retain(|n| n != name);

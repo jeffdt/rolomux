@@ -264,6 +264,35 @@ fn handle_move(
     }
 }
 
+/// Drop the window locked by move mode at the end of `dst`. A second drop
+/// on the same session confirms an armed last-window move; any other
+/// target discards the arm and re-plans.
+fn handle_drop(
+    dst: &str,
+    state: &mut PickerState,
+    tmux: &dyn Tmux,
+    config: &mut store::Config,
+    path: &std::path::Path,
+) {
+    if let Some(mv) = state.take_confirmed_window_move(0) {
+        if matches!(&mv, WindowMove::CrossSession { dst_session, .. } if dst_session == dst) {
+            commit_window_move(mv, false, 1, tmux, config, path, state);
+            return;
+        }
+    }
+    state.clear_pending_window_move();
+    let Some(mv) = state.plan_window_drop(dst) else { return };
+    match &mv {
+        WindowMove::CrossSession { kills_source: true, src_session, src_attached, .. } => {
+            match last_window_risk(tmux, src_session, *src_attached) {
+                LastWindowRisk::Safe => state.arm_window_move(mv, 0),
+                LastWindowRisk::Ejects => commit_window_move(mv, true, 1, tmux, config, path, state),
+            }
+        }
+        _ => commit_window_move(mv, false, 1, tmux, config, path, state),
+    }
+}
+
 /// Apply a planned window move: flush pending config changes, issue the
 /// tmux mutation(s) (a placeholder window first when `with_placeholder` is
 /// true), re-gather, reconcile, rebuild state, and refocus -- the same
@@ -578,6 +607,37 @@ fn event_loop(
                         }
                     } else {
                         let input = map_key(key);
+                        if state.moving_window().is_some() {
+                            match input {
+                                Input::Up | Input::Down => {
+                                    state.clear_pending_window_move();
+                                    state.move_pick_cursor(if input == Input::Up { -1 } else { 1 });
+                                }
+                                Input::Select => {
+                                    if let Some(dst) = state.move_target_session() {
+                                        handle_drop(&dst, state, tmux, config, path);
+                                    }
+                                }
+                                Input::Switch(n) => {
+                                    if let Some(dst) = state.session_name_for_number(n) {
+                                        handle_drop(&dst, state, tmux, config, path);
+                                    }
+                                }
+                                Input::EnterSearch => {
+                                    state.clear_pending_window_move();
+                                    state.enter_search();
+                                }
+                                Input::Quit => {
+                                    if state.pending_window_move_warning().is_some() {
+                                        state.clear_pending_window_move();
+                                    } else {
+                                        state.cancel_move();
+                                    }
+                                }
+                                _ => {}
+                            }
+                            continue;
+                        }
                         let had_pending_window_move = state.pending_window_move_warning().is_some();
                         let had_pending_kill = state.pending_kill_warning().is_some();
                         if !matches!(input, Input::MoveUp | Input::MoveDown) {
@@ -599,6 +659,7 @@ fn event_loop(
                             Input::MoveUp => handle_move(-1, state, tmux, config, path),
                             Input::MoveDown => handle_move(1, state, tmux, config, path),
                             Input::EnterSearch => state.enter_search(),
+                            Input::Move => state.start_move(),
                             Input::ToggleDormant => state.toggle_dormant(),
                             Input::UndormantSession => state.undormant_session(),
                             Input::UndormantAll => state.undormant_all(),
@@ -639,14 +700,27 @@ fn event_loop(
                     SearchInput::Clear => state.search_clear(),
                     SearchInput::Expand => state.search_expand(),
                     SearchInput::Collapse => state.search_collapse(),
-                    SearchInput::Up => state.search_move(-1),
-                    SearchInput::Down => state.search_move(1),
+                    SearchInput::Up => {
+                        state.clear_pending_window_move();
+                        state.search_move(-1);
+                    }
+                    SearchInput::Down => {
+                        state.clear_pending_window_move();
+                        state.search_move(1);
+                    }
+                    SearchInput::Select if state.moving_window().is_some() => {
+                        if let Some(dst) = state.search_cursor_name() {
+                            handle_drop(&dst, state, tmux, config, path);
+                        }
+                    }
                     SearchInput::Select => {
                         if let Some(action) = state.search_selected_action() {
                             return Ok(Some(action));
                         }
                     }
+                    SearchInput::Exit if state.moving_window().is_some() => state.exit_search_to_move_pick(),
                     SearchInput::Exit => state.exit_search(),
+                    SearchInput::ToggleFocusMode if state.moving_window().is_some() => {}
                     SearchInput::ToggleFocusMode => state.toggle_focus_mode(),
                     SearchInput::None => {}
                 },
@@ -682,6 +756,16 @@ fn event_loop(
                         }
                     } else {
                         let input = map_altitude_key(key);
+                        if state.moving_session().is_some() {
+                            match input {
+                                AltitudeInput::Up => state.group_move_cursor(-1),
+                                AltitudeInput::Down => state.group_move_cursor(1),
+                                AltitudeInput::DescendInto => state.drop_session_into_group(),
+                                AltitudeInput::Descend | AltitudeInput::Quit => state.cancel_move(),
+                                _ => {}
+                            }
+                            continue;
+                        }
                         if !matches!(input, AltitudeInput::MoveUp | AltitudeInput::MoveDown) {
                             state.clear_group_reorder_warning();
                         }
@@ -1265,6 +1349,107 @@ mod tests {
         );
         assert!(state.pending_window_move_warning().is_none(), "no confirmation needed once a placeholder makes the move safe");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn drop_fixture(attached_alpha: bool, alpha_windows: usize) -> (PickerState, Config) {
+        let config = Config {
+            groups: vec![Group { name: "ONLY".into(), members: vec!["alpha".into(), "beta".into(), "gamma".into()], inbox: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let win = |i: u32, n: &str| Window { id: String::new(), index: i, name: n.into(), active: i == 0 };
+        let sessions = vec![
+            Session { id: String::new(), name: "alpha".into(), activity: 1, created: 1, attached: attached_alpha, windows: (0..alpha_windows as u32).map(|i| win(i, "a")).collect() },
+            Session { id: String::new(), name: "beta".into(), activity: 2, created: 2, attached: false, windows: vec![win(0, "b1"), win(3, "b2")] },
+            Session { id: String::new(), name: "gamma".into(), activity: 3, created: 3, attached: false, windows: vec![win(0, "g1")] },
+        ];
+        let mut state = PickerState::build(sessions, &config);
+        state.focus_session("alpha");
+        state.expand();
+        state.move_cursor(1);
+        state.start_move();
+        (state, config)
+    }
+
+    fn after_drop_tmux(alpha_windows: Vec<Window>) -> FakeTmux {
+        let w = |i: u32, n: &str| Window { id: String::new(), index: i, name: n.into(), active: false };
+        FakeTmux::with_gather(Gathered {
+            sessions: vec![
+                Session { id: String::new(), name: "alpha".into(), activity: 1, created: 1, attached: false, windows: alpha_windows },
+                Session { id: String::new(), name: "beta".into(), activity: 2, created: 2, attached: false, windows: vec![w(0, "b1"), w(3, "b2"), w(4, "a")] },
+                Session { id: String::new(), name: "gamma".into(), activity: 3, created: 3, attached: false, windows: vec![w(0, "g1"), w(1, "a")] },
+            ],
+            current: None,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn handle_drop_moves_the_window_to_the_end_of_the_target_session() {
+        let dir = std::env::temp_dir().join(format!("rolomux-drop-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let (mut state, mut config) = drop_fixture(false, 2);
+        let tmux = after_drop_tmux(vec![Window { id: String::new(), index: 1, name: "a".into(), active: true }]);
+
+        handle_drop("beta", &mut state, &tmux, &mut config, &path);
+
+        assert_eq!(*tmux.calls.borrow(), vec!["move-window:alpha:0:beta:3:after".to_string()]);
+        assert!(state.moving_window().is_none());
+        assert_eq!(state.selected_action(), Some(Action::SwitchWindow("beta".into(), 4)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn handle_drop_arms_then_commits_the_last_window_of_an_unattached_session() {
+        let dir = std::env::temp_dir().join(format!("rolomux-drop-arm-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let (mut state, mut config) = drop_fixture(false, 1);
+        let tmux = after_drop_tmux(vec![]);
+
+        handle_drop("beta", &mut state, &tmux, &mut config, &path);
+        assert!(tmux.calls.borrow().is_empty());
+        assert_eq!(
+            state.pending_window_move_warning(),
+            Some("↵ again to move last window, closes session · Esc cancels")
+        );
+
+        handle_drop("beta", &mut state, &tmux, &mut config, &path);
+        assert_eq!(*tmux.calls.borrow(), vec!["move-window:alpha:0:beta:3:after".to_string()]);
+        assert!(state.pending_window_move_warning().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn handle_drop_rearms_when_the_target_changes_after_arming() {
+        let dir = std::env::temp_dir().join(format!("rolomux-drop-rearm-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let (mut state, mut config) = drop_fixture(false, 1);
+        let tmux = after_drop_tmux(vec![]);
+
+        handle_drop("beta", &mut state, &tmux, &mut config, &path);
+        handle_drop("gamma", &mut state, &tmux, &mut config, &path);
+        assert!(tmux.calls.borrow().is_empty(), "switching target must not commit the beta move");
+        assert!(state.pending_window_move_warning().is_some());
+
+        handle_drop("gamma", &mut state, &tmux, &mut config, &path);
+        assert_eq!(*tmux.calls.borrow(), vec!["move-window:alpha:0:gamma:0:after".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn handle_drop_uses_a_placeholder_when_the_source_session_is_attached_and_would_eject() {
+        let dir = std::env::temp_dir().join(format!("rolomux-drop-placeholder-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let (mut state, mut config) = drop_fixture(true, 1);
+        let tmux = after_drop_tmux(vec![Window { id: String::new(), index: 0, name: "(empty)".into(), active: true }]);
+
+        handle_drop("beta", &mut state, &tmux, &mut config, &path);
+
+        assert_eq!(
+            *tmux.calls.borrow(),
+            vec!["new-window:alpha".to_string(), "move-window:alpha:0:beta:3:after".to_string()]
+        );
+        assert!(state.pending_window_move_warning().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

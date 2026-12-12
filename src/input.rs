@@ -19,6 +19,7 @@ pub enum Input {
     MoveUp,
     MoveDown,
     EnterSearch,
+    Move,
     ToggleDormant,
     UndormantSession,
     UndormantAll,
@@ -247,6 +248,7 @@ pub fn map_key(key: KeyEvent) -> Input {
         KeyCode::Char('F') if shift => Input::TogglePeek,
         KeyCode::Char('N') if shift => Input::QuickCreate,
         KeyCode::Char('x') => Input::Kill,
+        KeyCode::Char('m') => Input::Move,
         KeyCode::Char('j') | KeyCode::Down => Input::Down,
         KeyCode::Char('k') | KeyCode::Up => Input::Up,
         KeyCode::Char('n') => Input::NewSession,
@@ -329,6 +331,11 @@ mod tests {
         assert_eq!(map_altitude_key(key(KeyCode::Char('k'))), AltitudeInput::Up);
         assert_eq!(map_altitude_key(shift(KeyCode::Down)), AltitudeInput::MoveDown);
         assert_eq!(map_altitude_key(shift(KeyCode::Up)), AltitudeInput::MoveUp);
+    }
+
+    #[test]
+    fn m_maps_to_move() {
+        assert_eq!(map_key(key(KeyCode::Char('m'))), Input::Move);
     }
 
     #[test]
