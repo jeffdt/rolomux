@@ -17,6 +17,10 @@ const BLINK_PERIOD: Duration = Duration::from_millis(500);
 const SPINNER_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 pub const SPINNER_PERIOD: Duration = Duration::from_millis(120);
 
+/// Watching-agent pulse: a dotted ring then a solid one, each held for two frames, so it reads as paused rather than busy.
+const WATCHING_FRAMES: [&str; 4] = ["◌", "◌", "○", "○"];
+const WATCHING_PERIOD: Duration = Duration::from_millis(500);
+
 impl PickerState {
     /// Whether a blinking placeholder should render its text this frame.
     /// Toggles every `BLINK_PERIOD`.
@@ -27,6 +31,11 @@ impl PickerState {
     /// The working-agent spinner glyph for this frame, on the same clock as the blink.
     pub fn spinner_frame(&self) -> &'static str {
         SPINNER_FRAMES[(self.blink_since.elapsed().as_millis() / SPINNER_PERIOD.as_millis()) as usize % SPINNER_FRAMES.len()]
+    }
+
+    /// The watching-agent glyph for this frame, on the same clock as the blink.
+    pub fn watching_frame(&self) -> &'static str {
+        WATCHING_FRAMES[(self.blink_since.elapsed().as_millis() / WATCHING_PERIOD.as_millis()) as usize % WATCHING_FRAMES.len()]
     }
 
     /// Test-only: back-date the blink clock by `ago`, so tests can exercise
@@ -64,5 +73,12 @@ mod tests {
         assert_eq!(st.spinner_frame(), "✳", "plays back toward the dot");
         st.backdate_blink(SPINNER_PERIOD * 2);
         assert_eq!(st.spinner_frame(), "·", "wraps after a full pulse");
+    }
+
+    #[test]
+    fn watching_holds_each_ring_for_a_second() {
+        let mut st = state_with_two_groups();
+        let rings: Vec<_> = (0..5).map(|_| { let f = st.watching_frame(); st.backdate_blink(WATCHING_PERIOD); f }).collect();
+        assert_eq!(rings, ["◌", "◌", "○", "○", "◌"]);
     }
 }

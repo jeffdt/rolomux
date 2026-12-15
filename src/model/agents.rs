@@ -65,9 +65,9 @@ impl PickerState {
         rows
     }
 
-    /// Whether a live working agent is on screen, so the event loop keeps redrawing its spinner.
+    /// Whether a live working or watching agent is on screen, so the event loop keeps redrawing its animated glyph.
     pub fn agent_spinning(&self) -> bool {
-        self.mode == Mode::Agents && self.agent_rows().iter().any(|r| r.state == AgentState::Working && !r.dormant)
+        self.mode == Mode::Agents && self.agent_rows().iter().any(|r| matches!(r.state, AgentState::Working | AgentState::Watching) && !r.dormant)
     }
 
     /// Whether `pane` is idle (not working) for longer than `stale_after_hours`.
