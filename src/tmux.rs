@@ -625,9 +625,17 @@ pub fn merge_sessions(
         };
         let window = agents.entry(pane.window_id.clone()).or_default();
         if let Some(agent) = window.iter_mut().find(|a| a.pane_id == pane.pane_id) {
-            agent.state = resolve_state(agent.reported_state, agent.background, agent.cron, Some(session.status));
-            if session.status != SessionStatus::Shell {
+            if let Some(note) = &session.job_note {
+                // The pane's hook stopped firing when the conversation was parked, so its state and counts are stale.
+                agent.state = resolve_state(AgentState::Done, 0, 0, Some(session.status));
                 agent.background = 0;
+                agent.cron = 0;
+                agent.note = note.clone();
+            } else {
+                agent.state = resolve_state(agent.reported_state, agent.background, agent.cron, Some(session.status));
+                if session.status != SessionStatus::Shell {
+                    agent.background = 0;
+                }
             }
             if session.since > 0 {
                 agent.since = session.since;
@@ -649,7 +657,7 @@ pub fn merge_sessions(
                 background: 0,
                 cron: 0,
                 since: session.since,
-                note: String::new(),
+                note: session.job_note.clone().unwrap_or_default(),
                 title: session.title.clone(),
                 pane_index: pane.pane_index,
             });
@@ -1108,7 +1116,7 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
     }
 
     fn claude(pid: u32, pane: &str, status: SessionStatus, started_at: i64) -> crate::claude_session::ClaudeSession {
-        crate::claude_session::ClaudeSession { pid, pane_id: pane.into(), status, since: 500 + pid as i64, title: format!("t{pid}"), started_at }
+        crate::claude_session::ClaudeSession { pid, pane_id: pane.into(), status, since: 500 + pid as i64, title: format!("t{pid}"), started_at, parked_job: None, job_note: None }
     }
 
     fn hook_pane(id: &str, state: AgentState, bg: u32) -> AgentPane {
@@ -1217,6 +1225,22 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
         let sessions = sessions_of(vec![claude(20, "%1", SessionStatus::Idle, 1), claude(21, "%1", SessionStatus::Busy, 9), claude(22, "%1", SessionStatus::Waiting, 99)]);
         merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0)], &sessions, |pid, _| pid != 22);
         assert_eq!(agents["@1"][0].state, AgentState::Working);
+    }
+
+    #[test]
+    fn merge_sessions_trusts_a_parked_job_over_the_frozen_hook() {
+        let mut agents: HashMap<String, Vec<AgentPane>> = HashMap::new();
+        let mut waiting = hook_pane("%1", AgentState::Waiting, 2);
+        waiting.cron = 1;
+        agents.insert("@1".into(), vec![waiting, hook_pane("%2", AgentState::Done, 0)]);
+        let mut working = claude(10, "%1", SessionStatus::Busy, 1);
+        working.job_note = Some(String::new());
+        let mut blocked = claude(11, "%2", SessionStatus::Waiting, 1);
+        blocked.job_note = Some("OK to post?".into());
+        merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0), pane_loc("%2", 11, "@1", 1)], &sessions_of(vec![working, blocked]), |a, b| a == b);
+        let got = &agents["@1"];
+        assert_eq!((got[0].state, got[0].background, got[0].cron, got[0].note.as_str()), (AgentState::Working, 0, 0, ""));
+        assert_eq!((got[1].state, got[1].note.as_str()), (AgentState::Waiting, "OK to post?"));
     }
 
     #[test]
