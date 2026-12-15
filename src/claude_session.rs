@@ -24,6 +24,10 @@ pub struct ClaudeSession {
     pub title: String,
     /// Start time in milliseconds; only meaningful for ordering.
     pub started_at: i64,
+    /// Background job the conversation was parked into; the file freezes once set.
+    pub parked_job: Option<String>,
+    /// Set when `status` and `since` came from the parked job: what it needs from the user, if anything.
+    pub job_note: Option<String>,
 }
 
 /// Parses one session file; `None` when it cannot be attached to a tmux pane.
@@ -61,7 +65,57 @@ pub fn parse_session(json: &str) -> Option<ClaudeSession> {
         since: millis("statusUpdatedAt") / 1000,
         title,
         started_at: millis("startedAt"),
+        parked_job: v
+            .get("parkedJobId")
+            .and_then(|x| x.as_str())
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .map(str::to_string),
+        job_note: None,
     })
+}
+
+/// Parses a background job's `state.json` into the status to show and what it
+/// needs from the user; `None` for a state we don't know.
+pub fn parse_job_state(json: &str) -> Option<(SessionStatus, String)> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let in_flight = |key: &str| v.pointer(&format!("/inFlight/{key}")).and_then(|x| x.as_u64()).unwrap_or(0);
+    let status = match v.get("state")?.as_str()? {
+        "working" => SessionStatus::Busy,
+        "blocked" => SessionStatus::Waiting,
+        "done" if in_flight("tasks") + in_flight("queued") > 0 => SessionStatus::Shell,
+        "done" | "failed" => SessionStatus::Idle,
+        _ => return None,
+    };
+    let note = if status == SessionStatus::Waiting {
+        v.get("needs")
+            .or_else(|| v.pointer("/needsAsk/text"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    } else {
+        String::new()
+    };
+    Some((status, note))
+}
+
+/// Replaces a parked session's frozen status with its job's live state. The
+/// timeline gains a line per transition, so its mtime is when the state last changed.
+fn apply_job(session: &mut ClaudeSession, job_dir: &Path) {
+    let Some((status, note)) = std::fs::read_to_string(job_dir.join("state.json"))
+        .ok()
+        .and_then(|text| parse_job_state(&text))
+    else {
+        return;
+    };
+    session.status = status;
+    session.job_note = Some(note);
+    if let Some(secs) = std::fs::metadata(job_dir.join("timeline.jsonl"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+    {
+        session.since = secs.as_secs() as i64;
+    }
 }
 
 fn dir_from(config_dir: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
@@ -105,7 +159,10 @@ pub fn read_sessions(
         let Ok(text) = std::fs::read_to_string(entry.path()) else {
             continue;
         };
-        if let Some(session) = parse_session(&text) {
+        if let Some(mut session) = parse_session(&text) {
+            if let (Some(id), Some(config)) = (session.parked_job.clone(), dir.parent()) {
+                apply_job(&mut session, &config.join("jobs").join(id));
+            }
             out.entry(session.pane_id.clone())
                 .or_default()
                 .push(session);
@@ -252,6 +309,51 @@ mod tests {
         assert!(parse_session(&j("")).is_some());
         assert!(parse_session(&j(r#","kind":"interactive""#)).is_some());
         assert!(parse_session(&j(r#","kind":"daemon""#)).is_none());
+    }
+
+    #[test]
+    fn each_job_state_parses() {
+        let job = |state: &str, extra: &str| parse_job_state(&format!(r#"{{"state":"{state}","inFlight":{{"tasks":0,"queued":0}}{extra}}}"#));
+        assert_eq!(job("working", ""), Some((SessionStatus::Busy, String::new())));
+        assert_eq!(job("done", ""), Some((SessionStatus::Idle, String::new())));
+        assert_eq!(job("failed", ""), Some((SessionStatus::Idle, String::new())));
+        assert_eq!(job("blocked", r#","needs":"Yes to post""#), Some((SessionStatus::Waiting, "Yes to post".into())));
+        assert_eq!(job("blocked", r#","needsAsk":{"text":"ask"}"#), Some((SessionStatus::Waiting, "ask".into())));
+        assert_eq!(job("blocked", ""), Some((SessionStatus::Waiting, String::new())));
+        assert_eq!(job("sleeping", ""), None);
+        assert_eq!(parse_job_state("not json"), None);
+        let running = r#"{"state":"done","inFlight":{"tasks":0,"queued":2}}"#;
+        assert_eq!(parse_job_state(running), Some((SessionStatus::Shell, String::new())));
+    }
+
+    #[test]
+    fn parked_job_id_is_read_and_must_be_a_plain_id() {
+        assert_eq!(parse_session(&file("busy", r#","parkedJobId":"8903e934""#)).unwrap().parked_job.as_deref(), Some("8903e934"));
+        assert_eq!(parse_session(&file("busy", r#","parkedJobId":"../x""#)).unwrap().parked_job, None);
+        assert_eq!(parse_session(&file("busy", "")).unwrap().parked_job, None);
+    }
+
+    #[test]
+    fn read_sessions_resolves_parked_sessions_from_their_job() {
+        let config = std::env::temp_dir().join(format!("rolomux-jobs-{}", std::process::id()));
+        let sessions = config.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::create_dir_all(config.join("jobs/j1")).unwrap();
+        let parked = |pid: u32, pane: &str, job: &str| {
+            let body = format!(r#"{{"pid":{pid},"tmux":"s:@1.{pane}","status":"busy","statusUpdatedAt":1000,"parkedJobId":"{job}"}}"#);
+            std::fs::write(sessions.join(format!("{pid}.json")), body).unwrap();
+        };
+        parked(1, "%1", "j1");
+        parked(2, "%2", "missing");
+        std::fs::write(config.join("jobs/j1/state.json"), r#"{"state":"blocked","needs":"OK?"}"#).unwrap();
+        std::fs::write(config.join("jobs/j1/timeline.jsonl"), "{}\n").unwrap();
+        let map = read_sessions(&sessions, |_| true);
+        std::fs::remove_dir_all(&config).unwrap();
+        let job = &map["%1"][0];
+        assert_eq!((job.status, job.job_note.as_deref()), (SessionStatus::Waiting, Some("OK?")));
+        assert!(job.since > 1);
+        let frozen = &map["%2"][0];
+        assert_eq!((frozen.status, frozen.job_note.as_deref(), frozen.since), (SessionStatus::Busy, None, 1));
     }
 
     #[test]
