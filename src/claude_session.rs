@@ -79,14 +79,15 @@ pub fn parse_session(json: &str) -> Option<ClaudeSession> {
 pub fn parse_job_state(json: &str) -> Option<(SessionStatus, String)> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let in_flight = |key: &str| v.pointer(&format!("/inFlight/{key}")).and_then(|x| x.as_u64()).unwrap_or(0);
-    let status = match v.get("state")?.as_str()? {
+    let state = v.get("state")?.as_str()?;
+    // A blocked job has ended its turn with a question in prose, like any other Done pane.
+    let status = match state {
         "working" => SessionStatus::Busy,
-        "blocked" => SessionStatus::Waiting,
         "done" if in_flight("tasks") + in_flight("queued") > 0 => SessionStatus::Shell,
-        "done" | "failed" => SessionStatus::Idle,
+        "done" | "blocked" | "failed" => SessionStatus::Idle,
         _ => return None,
     };
-    let note = if status == SessionStatus::Waiting {
+    let note = if state == "blocked" {
         v.get("needs")
             .or_else(|| v.pointer("/needsAsk/text"))
             .and_then(|x| x.as_str())
@@ -317,9 +318,9 @@ mod tests {
         assert_eq!(job("working", ""), Some((SessionStatus::Busy, String::new())));
         assert_eq!(job("done", ""), Some((SessionStatus::Idle, String::new())));
         assert_eq!(job("failed", ""), Some((SessionStatus::Idle, String::new())));
-        assert_eq!(job("blocked", r#","needs":"Yes to post""#), Some((SessionStatus::Waiting, "Yes to post".into())));
-        assert_eq!(job("blocked", r#","needsAsk":{"text":"ask"}"#), Some((SessionStatus::Waiting, "ask".into())));
-        assert_eq!(job("blocked", ""), Some((SessionStatus::Waiting, String::new())));
+        assert_eq!(job("blocked", r#","needs":"Yes to post""#), Some((SessionStatus::Idle, "Yes to post".into())));
+        assert_eq!(job("blocked", r#","needsAsk":{"text":"ask"}"#), Some((SessionStatus::Idle, "ask".into())));
+        assert_eq!(job("blocked", ""), Some((SessionStatus::Idle, String::new())));
         assert_eq!(job("sleeping", ""), None);
         assert_eq!(parse_job_state("not json"), None);
         let running = r#"{"state":"done","inFlight":{"tasks":0,"queued":2}}"#;
@@ -350,7 +351,7 @@ mod tests {
         let map = read_sessions(&sessions, |_| true);
         std::fs::remove_dir_all(&config).unwrap();
         let job = &map["%1"][0];
-        assert_eq!((job.status, job.job_note.as_deref()), (SessionStatus::Waiting, Some("OK?")));
+        assert_eq!((job.status, job.job_note.as_deref()), (SessionStatus::Idle, Some("OK?")));
         assert!(job.since > 1);
         let frozen = &map["%2"][0];
         assert_eq!((frozen.status, frozen.job_note.as_deref(), frozen.since), (SessionStatus::Busy, None, 1));
