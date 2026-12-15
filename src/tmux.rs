@@ -1235,12 +1235,12 @@ work\u{1f}100\u{1f}10\u{1f}1\u{1f}1\u{1f}logs\u{1f}0\u{1f}$3\u{1f}@2\u{1f}%5\u{1
         agents.insert("@1".into(), vec![waiting, hook_pane("%2", AgentState::Done, 0)]);
         let mut working = claude(10, "%1", SessionStatus::Busy, 1);
         working.job_note = Some(String::new());
-        let mut blocked = claude(11, "%2", SessionStatus::Waiting, 1);
+        let mut blocked = claude(11, "%2", SessionStatus::Idle, 1);
         blocked.job_note = Some("OK to post?".into());
         merge_sessions(&mut agents, &[pane_loc("%1", 10, "@1", 0), pane_loc("%2", 11, "@1", 1)], &sessions_of(vec![working, blocked]), |a, b| a == b);
         let got = &agents["@1"];
         assert_eq!((got[0].state, got[0].background, got[0].cron, got[0].note.as_str()), (AgentState::Working, 0, 0, ""));
-        assert_eq!((got[1].state, got[1].note.as_str()), (AgentState::Waiting, "OK to post?"));
+        assert_eq!((got[1].state, got[1].note.as_str()), (AgentState::Done, "OK to post?"));
     }
 
     #[test]
