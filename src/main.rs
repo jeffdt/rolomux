@@ -34,6 +34,11 @@ Usage:
                      Write the target to the @rolomux_target tmux option
                      instead of switching (for repeatable `bind -r` keys)
   rolomux --agents   Open straight into the agent view
+  rolomux sleep <session>[:<window>]
+                     Mark a session or window dormant, no UI
+  rolomux wake <session>[:<window>]
+                     Clear a session's or window's dormant flag, no UI
+                     (a window is given by index or name)
   rolomux --version  Print version and exit
   rolomux --help     Print this help and exit
 
@@ -60,6 +65,10 @@ const AGENT_REFRESH: Duration = Duration::from_secs(2);
 const AGENT_REFRESH_HOLD: Duration = Duration::from_secs(3);
 
 fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some((target, dormant)) = dormant_command(&args) {
+        return set_dormant_from_cli(target, dormant);
+    }
     let mut cycle: Option<i32> = None;
     let mut launch_mode: Option<Mode> = None;
     let target_only = std::env::args().nth(2).as_deref() == Some("--target-only");
@@ -142,6 +151,35 @@ fn main() -> io::Result<()> {
         };
     }
     Ok(())
+}
+
+/// Parses `rolomux sleep|wake <target>` into the target and whether it
+/// should become dormant; any other argument list is not this command.
+fn dormant_command(args: &[String]) -> Option<(&str, bool)> {
+    match args {
+        [_, cmd, target] if cmd == "sleep" || cmd == "wake" => Some((target, cmd == "sleep")),
+        _ => None,
+    }
+}
+
+/// `rolomux sleep|wake <target>`: flip one dormant flag in the saved
+/// config against live tmux state, then exit without drawing anything.
+fn set_dormant_from_cli(target: &str, dormant: bool) -> io::Result<()> {
+    let gathered = RealTmux::new().gather();
+    let path = store::config_path();
+    let mut config = store::Config::load_from(&path);
+    let reconcile = |config: &mut store::Config| {
+        config.reconcile(&gathered.session_ids(), &gathered.window_ids(), &gathered.pane_ids(), gathered.server_start)
+    };
+    // Before: carry flags across an outside rename so `wake <new name>` finds them.
+    // After: record the id of a session that was just put to sleep.
+    reconcile(&mut config);
+    if let Err(msg) = config.set_dormant(&gathered.sessions, target, dormant) {
+        eprintln!("rolomux: {msg}");
+        std::process::exit(1);
+    }
+    reconcile(&mut config);
+    config.save_to(&path)
 }
 
 fn run_ui(
@@ -886,6 +924,15 @@ mod tests {
 
     fn sess_id(name: &str, id: &str) -> Session {
         Session { id: id.into(), ..sess(name) }
+    }
+
+    #[test]
+    fn dormant_command_parses_sleep_and_wake_with_one_target() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(dormant_command(&args(&["rolomux", "sleep", "work:1"])), Some(("work:1", true)));
+        assert_eq!(dormant_command(&args(&["rolomux", "wake", "work"])), Some(("work", false)));
+        assert_eq!(dormant_command(&args(&["rolomux", "sleep"])), None);
+        assert_eq!(dormant_command(&args(&["rolomux", "--next", "--target-only"])), None);
     }
 
     #[test]
