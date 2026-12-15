@@ -120,7 +120,7 @@ fn label_len(row: &AgentRow) -> usize {
 /// One agent row: jump number, state glyph, the `●` for the
 /// window you came from (whose session brightens and whose window name takes
 /// the state color), the session dimmed, the agent's window name, path, and the time in state right-aligned at the end.
-fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
+fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
     // Gray like the tree's badge for a dormant agent.
     let color = if row.dormant { Color::DarkGray } else { agent_color(row.state) };
     let label = if number <= 9 { jump_label(number) } else { "  ".to_string() };
@@ -143,8 +143,13 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
     let session_style = if row.dormant || row.stale { dormant_session(selected) } else if row.here { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { Style::default() };
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
-    let working = row.state == AgentState::Working && !row.dormant;
-    spans.push(Span::styled(if working { spinner } else { agent_glyph(row.state) }, Style::default().fg(color)));
+    let glyph = match row.state {
+        _ if row.dormant => agent_glyph(row.state),
+        AgentState::Working => spinner,
+        AgentState::Watching => watching,
+        _ => agent_glyph(row.state),
+    };
+    spans.push(Span::styled(glyph, Style::default().fg(color)));
     spans.push(Span::raw(" "));
     if lead.here {
         spans.push(Span::styled(if row.here { "● " } else { "  " }, Style::default().fg(color)));
@@ -256,7 +261,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             if selected {
                 selected_line = Some(items.len());
             }
-            items.push(agent_item(row, i + 1, selected, lead, state.spinner_frame(), label_width, badge_width, &state.background_badge, age_width, chunks[0].width as usize, home));
+            items.push(agent_item(row, i + 1, selected, lead, state.spinner_frame(), state.watching_frame(), label_width, badge_width, &state.background_badge, age_width, chunks[0].width as usize, home));
         }
         // Working agents (and anything parked below them) sit against the bottom edge, leaving the
         // top for agents that need you.
@@ -795,14 +800,17 @@ mod tests {
     }
 
     #[test]
-    fn watching_rows_never_spin() {
+    fn watching_rows_pulse_between_rings_and_never_spin() {
         let mut st = with_watching(AgentLayout::States);
-        for _ in 0..10 {
+        let mut seen = Vec::new();
+        for _ in 0..20 {
             st.backdate_blink(std::time::Duration::from_millis(120));
             let buf = render(&st, None);
             let line = &text_of(&buf)[row_with(&buf, "delta") as usize];
-            assert!(line.contains("◌ delta") && !line.contains(|c| "·✢✳✶✻✽".contains(c)), "{line}");
+            assert!(!line.contains(|c| "·✢✳✶✻✽".contains(c)), "{line}");
+            seen.push(["◌ delta", "○ delta"].iter().position(|g| line.contains(g)).unwrap_or_else(|| panic!("{line}")));
         }
+        assert!(seen.contains(&0) && seen.contains(&1), "{seen:?}");
     }
 
     #[test]

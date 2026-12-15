@@ -568,7 +568,7 @@ fn event_loop(
         // zero idle CPU cost outside the ~1s window after a ⇧J/⇧K press.
         // The same idea covers the blinking create/rename placeholder and,
         // when `caret_blink` is on, any other in-flight caret: see
-        // `should_poll_for_blink`. Working agents in the agent view spin
+        // `should_poll_for_blink`. Working and watching agents in the agent view animate
         // the same way, for as long as one is on screen.
         let blink_showing = should_poll_for_blink(state);
         let event = if state.swap_indicator_active() {
