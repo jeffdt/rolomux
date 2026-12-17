@@ -282,7 +282,26 @@ impl PickerState {
     /// still honored. Called by `main` right after `build`.
     pub fn refocus_current(&mut self, current: Option<&str>) {
         if let (InitialFocus::CurrentSession, Some(name)) = (INITIAL_FOCUS, current) {
-            self.focus_session(name);
+            self.focus_current(name);
+        }
+    }
+
+    /// Focus the session the popup was launched from: its active window row
+    /// when the session is expanded (so the cursor starts where the user
+    /// actually is), otherwise its session row.
+    fn focus_current(&mut self, name: &str) {
+        self.focus_session(name);
+        if !self.is_expanded(name) {
+            return;
+        }
+        let active = self
+            .all
+            .iter()
+            .find(|s| s.name == name)
+            .and_then(|s| s.windows.iter().find(|w| w.active))
+            .map(|w| w.index);
+        if let Some(index) = active {
+            self.focus_window(name, index);
         }
     }
 
@@ -295,7 +314,7 @@ impl PickerState {
                 .map(str::to_string)
                 .or_else(|| self.all.iter().find(|s| s.attached).map(|s| s.name.clone()));
             if let Some(name) = target {
-                self.focus_session(&name);
+                self.focus_current(&name);
             }
         }
     }
@@ -980,6 +999,43 @@ mod tests {
         let state =
             PickerState::build_with_focus(sessions, &cfg, InitialFocus::CurrentSession, None);
         assert_eq!(state.cursor_session_name().as_deref(), Some("b"));
+    }
+
+    fn expanded_current_fixture(expanded: bool) -> (Vec<Session>, Config) {
+        let mut b = session_with_windows("b", 2, vec![win(0, "editor"), win(1, "logs"), win(2, "tests")]);
+        b.windows[1].active = true;
+        let sessions = vec![s("a", 30, 1), b];
+        let cfg = Config {
+            groups: vec![],
+            remember_expanded_sessions: true,
+            expanded: if expanded { vec!["b".into()] } else { vec![] },
+            ..Default::default()
+        };
+        (sessions, cfg)
+    }
+
+    #[test]
+    fn initial_focus_lands_on_active_window_when_current_session_is_expanded() {
+        let (sessions, cfg) = expanded_current_fixture(true);
+        let state =
+            PickerState::build_with_focus(sessions, &cfg, InitialFocus::CurrentSession, Some("b"));
+        assert_eq!(state.visible_rows()[state.cursor], Row::Window(1, 1));
+    }
+
+    #[test]
+    fn initial_focus_stays_on_session_row_when_current_session_is_collapsed() {
+        let (sessions, cfg) = expanded_current_fixture(false);
+        let state =
+            PickerState::build_with_focus(sessions, &cfg, InitialFocus::CurrentSession, Some("b"));
+        assert_eq!(state.visible_rows()[state.cursor], Row::Session(1));
+    }
+
+    #[test]
+    fn refocus_current_lands_on_active_window_when_expanded() {
+        let (sessions, cfg) = expanded_current_fixture(true);
+        let mut state = PickerState::build(sessions, &cfg);
+        state.refocus_current(Some("b"));
+        assert_eq!(state.visible_rows()[state.cursor], Row::Window(1, 1));
     }
 
     #[test]
