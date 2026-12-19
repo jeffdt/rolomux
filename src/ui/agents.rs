@@ -203,7 +203,7 @@ fn agents_footer_hint(state: &PickerState) -> String {
         Some(row) if row.pinned => "unpin",
         _ => "pin",
     };
-    format!("1-9 jump · f {focus} · s {sort} · g {layout} · d park · p {pin} · w {working} · a tree")
+    format!("f {focus} · s {sort} · g {layout} · d park · p {pin} · w {working} · a tree")
 }
 
 /// Draws the agent view: rows under per-state headers (or one flat list), plus the footer.
@@ -583,7 +583,7 @@ mod tests {
 
     #[test]
     fn footer_lists_agent_view_keys() {
-        assert_eq!(agents_footer_hint(&mixed()), "1-9 jump · f focus · s old · g attention · d park · p pin · w hide · a tree");
+        assert_eq!(agents_footer_hint(&mixed()), "f focus · s old · g attention · d park · p pin · w hide · a tree");
     }
 
     #[test]
@@ -860,7 +860,7 @@ mod tests {
 
     fn detail_lines(buf: &Buffer) -> (String, String) {
         let t = text_of(buf);
-        let hint = row_with(buf, "1-9 jump") as usize;
+        let hint = row_with(buf, "f focus") as usize;
         (t[hint - 3].trim().to_string(), t[hint - 2].trim().to_string())
     }
 
@@ -895,7 +895,7 @@ mod tests {
         let noted_st = state_with(vec![("alpha", vec![noted("%1", AgentState::Done, "/a", 0, "Hi.")])]);
         let with_note = render(&noted_st, None);
         assert_eq!(detail_lines(&blank), (String::new(), String::new()));
-        assert_eq!(row_with(&blank, "1-9 jump"), row_with(&with_note, "1-9 jump"));
+        assert_eq!(row_with(&blank, "f focus"), row_with(&with_note, "f focus"));
     }
 
     #[test]
