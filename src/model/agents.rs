@@ -176,9 +176,9 @@ impl PickerState {
         self.agent_action_at(self.agent_cursor)
     }
 
-    /// Action for the 1-based jump number `n` (only 1..=9 are valid).
+    /// Action for the 1-based jump number `n` (only 1..=20 are valid).
     pub fn action_for_agent_number(&self, n: usize) -> Option<Action> {
-        if !(1..=9).contains(&n) {
+        if !(1..=20).contains(&n) {
             return None;
         }
         self.agent_action_at(n - 1)
@@ -705,10 +705,10 @@ mod tests {
     }
 
     #[test]
-    fn number_zero_and_ten_are_none() {
+    fn number_zero_and_past_twenty_are_none() {
         let st = mixed();
         assert_eq!(st.action_for_agent_number(0), None);
-        assert_eq!(st.action_for_agent_number(10), None);
+        assert_eq!(st.action_for_agent_number(21), None);
     }
 
     #[test]

@@ -127,12 +127,14 @@ pub enum AgentsInput {
 }
 
 /// Key mapping for the agent view: vim/arrow movement, `Enter` switches to the
-/// highlighted pane, `1`-`9` jump straight to a row, and `a`/`q`/`Esc` leave
+/// highlighted pane, `1`-`9`/`0` and `Alt+1`-`Alt+0` jump straight to rows
+/// 1-20, and `a`/`q`/`Esc` leave
 /// (`a` back to the tree, `q`/`Esc` out of the picker). `f` and `⇧F` toggle
 /// focus mode and peek, the same as in the tree. `s` flips the sort, `g`
 /// cycles the layout, `d` parks or unparks the agent, `p` pins or unpins it, `r` refreshes agent state, and
 /// `/` opens search.
 pub fn map_agents_key(key: KeyEvent) -> AgentsInput {
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
     match key.code {
         KeyCode::Char('F') if key.modifiers.contains(KeyModifiers::SHIFT) => AgentsInput::TogglePeek,
         KeyCode::Char('f') => AgentsInput::ToggleFocusMode,
@@ -146,7 +148,10 @@ pub fn map_agents_key(key: KeyEvent) -> AgentsInput {
         KeyCode::Char('j') | KeyCode::Down => AgentsInput::Down,
         KeyCode::Char('k') | KeyCode::Up => AgentsInput::Up,
         KeyCode::Enter => AgentsInput::Select,
+        KeyCode::Char(c @ '1'..='9') if alt => AgentsInput::Jump(10 + (c as usize - '0' as usize)),
+        KeyCode::Char('0') if alt => AgentsInput::Jump(20),
         KeyCode::Char(c @ '1'..='9') => AgentsInput::Jump(c as usize - '0' as usize),
+        KeyCode::Char('0') => AgentsInput::Jump(10),
         KeyCode::Char('a') => AgentsInput::ToggleTree,
         KeyCode::Char('q') | KeyCode::Esc => AgentsInput::Quit,
         _ => AgentsInput::None,
@@ -392,7 +397,9 @@ mod tests {
         assert_eq!(map_agents_key(key(KeyCode::Enter)), AgentsInput::Select);
         assert_eq!(map_agents_key(key(KeyCode::Char('1'))), AgentsInput::Jump(1));
         assert_eq!(map_agents_key(key(KeyCode::Char('9'))), AgentsInput::Jump(9));
-        assert_eq!(map_agents_key(key(KeyCode::Char('0'))), AgentsInput::None);
+        assert_eq!(map_agents_key(key(KeyCode::Char('0'))), AgentsInput::Jump(10));
+        assert_eq!(map_agents_key(alt(KeyCode::Char('1'))), AgentsInput::Jump(11));
+        assert_eq!(map_agents_key(alt(KeyCode::Char('0'))), AgentsInput::Jump(20));
         assert_eq!(map_agents_key(key(KeyCode::Char('f'))), AgentsInput::ToggleFocusMode);
         assert_eq!(map_agents_key(shift(KeyCode::Char('F'))), AgentsInput::TogglePeek);
         assert_eq!(map_agents_key(key(KeyCode::Char('s'))), AgentsInput::ToggleSort);

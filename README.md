@@ -82,7 +82,7 @@ bind C new-session \; command-prompt -I "" "rename-session '%%'" \; command-prom
 | `⇧J` / `⇧K` | Move the selected session or window up/down (also `⇧↓` / `⇧↑`): a session row reorders within its group or crosses into the neighboring group; a window row reorders within its session or crosses into the neighboring session. Both wrap around at the top/bottom of the list. |
 | `r` | Rename the selected session or window |
 | `x` | Kill the selected session or window (press again to confirm) |
-| `a` | Open the agent view: every CLI agent pane grouped by state; `1`-`9` or `↵` jumps to its pane, `s` flips newest/oldest first, `g` cycles states/attention/flat layouts, `d` parks the selected agent (hidden by focus mode), `p` pins the selected agent to the top, `w` hides or shows working agents, `r` reloads agent state, `f`/`⇧F` and `/` work as in the tree, `a` returns |
+| `a` | Open the agent view: every CLI agent pane grouped by state; a number (`1`-`9`, `0`, `⌥1`-`⌥0`, up to 20) or `↵` jumps to its pane, `s` flips newest/oldest first, `g` cycles states/attention/flat layouts, `d` parks the selected agent (hidden by focus mode), `p` pins the selected agent to the top, `w` hides or shows working agents, `r` reloads agent state, `f`/`⇧F` and `/` work as in the tree, `a` returns |
 | `g` | Raise the cursor to group altitude |
 | `n` | Create a new session and switch to it; on a window row, create a new window below it instead |
 | `b` | Break the selected window out into a new session (placed below its old one) and switch to it; on a session, break it out into a new group placed below its old one |
