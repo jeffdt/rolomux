@@ -58,7 +58,7 @@ const BLINK_TICK: Duration = Duration::from_millis(100);
 
 /// How often the agent view re-gathers agent state, so rows re-sort as
 /// agents change state without a keypress.
-const AGENT_REFRESH: Duration = Duration::from_secs(2);
+const AGENT_REFRESH: Duration = Duration::from_millis(500);
 
 /// How long after a keypress an automatic agent refresh waits, so rows and
 /// jump numbers don't shift while the user is navigating.
