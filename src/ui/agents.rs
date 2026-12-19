@@ -123,10 +123,10 @@ fn label_len(row: &AgentRow) -> usize {
 /// One agent row: jump number, state glyph, the `●` for the
 /// window you came from (whose session brightens and whose window name takes
 /// the state color), the session dimmed, the agent's window name, path, and the time in state right-aligned at the end.
-fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
+fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>, zero_based: bool) -> ListItem<'static> {
     // Gray like the tree's badge for a dormant agent.
     let color = if row.dormant { Color::DarkGray } else { agent_color(row.state) };
-    let label = if number <= 20 { jump_label(number) } else { "  ".to_string() };
+    let label = if number <= 20 { jump_label(number, zero_based) } else { "  ".to_string() };
     let label = if lead.wide_numbers { format!("{label} ") } else { label };
     let (name, window) = label_parts(row);
     let window = format!("{window}{}", " ".repeat(label_width.saturating_sub(label_len(row))));
@@ -265,7 +265,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             if selected {
                 selected_line = Some(items.len());
             }
-            items.push(agent_item(row, i + 1, selected, lead, state.spinner_frame(), state.watching_frame(), label_width, badge_width, &state.background_badge, age_width, chunks[0].width as usize, home));
+            items.push(agent_item(row, i + 1, selected, lead, state.spinner_frame(), state.watching_frame(), label_width, badge_width, &state.background_badge, age_width, chunks[0].width as usize, home, state.zero_based_jumps));
         }
         // Working agents (and anything parked below them) sit against the bottom edge, leaving the
         // top for agents that need you.

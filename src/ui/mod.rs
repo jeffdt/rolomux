@@ -400,6 +400,7 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     false,
                     state.session_swap_marker(&sess.name),
                     wide_numbering,
+                    state.zero_based_jumps,
                     caret,
                     &session_badges(state, sess),
                 ), raised));
@@ -464,7 +465,7 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                 let color = color_from_name(&state.border_color);
                 items.push(recede(session_item(
                     sess, false, false, None, meta, false, color, None, Some(color), state.session_metric,
-                    None, None, false, false, None, wide_numbering, caret, &[],
+                    None, None, false, false, None, wide_numbering, false, caret, &[],
                 ), raised));
             }
         }
@@ -614,7 +615,7 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
                         (state.groups[gi].name.clone(), group_color(&state.groups[gi], gi, &state.active_palette), age_pad)
                     });
                     let attached_color = session_group_color(sess);
-                    items.push(session_item(sess, next_is_window, selected, None, meta, state.is_dormant(&sess.name), attached_color, group_tag, None, state.session_metric, None, None, false, false, None, false, caret, &session_badges(state, sess)));
+                    items.push(session_item(sess, next_is_window, selected, None, meta, state.is_dormant(&sess.name), attached_color, group_tag, None, state.session_metric, None, None, false, false, None, false, false, caret, &session_badges(state, sess)));
                 }
                 Row::Window(si, wi) => {
                     let sess = results[*si];
@@ -793,6 +794,7 @@ fn push_create_phantom_row(
             blink_visible,
             None,
             wide_numbering,
+            false,
             caret,
             &[],
         ),
@@ -1028,7 +1030,8 @@ fn command_footer_hint(state: &PickerState) -> String {
         };
     }
     if state.moving_window().is_some() && state.pending_window_move_warning().is_none() {
-        return "\u{21b5} drop \u{b7} jk pick \u{b7} 1-0 jump \u{b7} / search \u{b7} Esc cancel".to_string();
+        let keys = if state.zero_based_jumps { "0-9" } else { "1-0" };
+        return format!("\u{21b5} drop \u{b7} jk pick \u{b7} {keys} jump \u{b7} / search \u{b7} Esc cancel");
     }
     if state.moving_session().is_some() && state.mode == Mode::Groups {
         return "\u{21b5} drop \u{b7} jk pick group \u{b7} Esc cancel".to_string();
@@ -1138,20 +1141,15 @@ impl MetaLayout {
     }
 }
 
-/// Two-character jump-number label for a session's gutter, given its
-/// 1-based stable position. Slots 1-9 show the digit; slot 10 shows "0"
-/// (previously unbound, now the 10th session); slots 11-20 show the macOS
-/// Option-key glyph plus the digit that reaches them via Alt+digit
-/// (Alt+1 = 11th session ... Alt+0 = 20th) — Alt itself has no printable
-/// character to echo back, unlike the plain-digit case. Callers cap
-/// `number` at 20 before it reaches here.
-fn jump_label(n: usize) -> String {
-    match n {
-        1..=9 => format!("{n} "),
-        10 => "0 ".to_string(),
-        11..=19 => format!("⌥{}", n - 10),
-        _ => "⌥0".to_string(),
-    }
+/// Two-character jump-number label for a 1-based stable position: the key
+/// that reaches it, with the macOS Option glyph standing in for Alt on the
+/// second decade (Alt itself has no printable character to echo back). The
+/// default layout runs 1-9 then 0; `zero_based` runs 0-9. Callers cap `n`
+/// at 20 before it reaches here.
+fn jump_label(n: usize, zero_based: bool) -> String {
+    let slot = (n - 1) % 10;
+    let digit = if zero_based { slot } else { (slot + 1) % 10 };
+    if n > 10 { format!("⌥{digit}") } else { format!("{digit} ") }
 }
 
 /// Badge glyph for an agent state.
@@ -1216,11 +1214,12 @@ fn session_item(
     blink_visible: bool,
     swap_marker: Option<(SwapDirection, bool)>,
     wide_numbering: bool,
+    zero_based: bool,
     caret: Option<&'static str>,
     agents: &[(AgentState, bool)],
 ) -> ListItem<'static> {
     let glyph = if expanded { "▾" } else { "▸" };
-    let num = match number { Some(n) => jump_label(n), None => "  ".to_string() };
+    let num = match number { Some(n) => jump_label(n, zero_based), None => "  ".to_string() };
     let name_style = if dormant {
         dormant_session(selected)
     } else if sess.attached {
@@ -3117,12 +3116,20 @@ mod tests {
 
     #[test]
     fn jump_label_covers_both_decades() {
-        assert_eq!(jump_label(1), "1 ");
-        assert_eq!(jump_label(9), "9 ");
-        assert_eq!(jump_label(10), "0 ");
-        assert_eq!(jump_label(11), "⌥1");
-        assert_eq!(jump_label(19), "⌥9");
-        assert_eq!(jump_label(20), "⌥0");
+        assert_eq!(jump_label(1, false), "1 ");
+        assert_eq!(jump_label(9, false), "9 ");
+        assert_eq!(jump_label(10, false), "0 ");
+        assert_eq!(jump_label(11, false), "⌥1");
+        assert_eq!(jump_label(19, false), "⌥9");
+        assert_eq!(jump_label(20, false), "⌥0");
+    }
+
+    #[test]
+    fn jump_label_zero_based_runs_zero_through_nine() {
+        assert_eq!(jump_label(1, true), "0 ");
+        assert_eq!(jump_label(10, true), "9 ");
+        assert_eq!(jump_label(11, true), "⌥0");
+        assert_eq!(jump_label(20, true), "⌥9");
     }
 
     #[test]
@@ -4127,13 +4134,13 @@ mod tests {
     fn draw_settings_shows_description_of_selected_row() {
         let text = render_to_string(&settings_view());
         // Cursor starts on the first row, DormantNumbering.
-        assert!(text.contains("Visible dormant sessions receive jump numbers (1-20)."));
+        assert!(text.contains("Visible dormant sessions receive jump numbers."));
     }
 
     #[test]
     fn draw_settings_description_updates_as_cursor_moves() {
         let mut st = settings_view();
-        st.settings_move_cursor(1); // RememberExpanded
+        st.settings_move_cursor(2); // RememberExpanded
         let text = render_to_string(&st);
         assert!(text.contains("Expand/collapse state resets each time the popup opens."));
     }
@@ -4144,7 +4151,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         let description_idx = lines
             .iter()
-            .position(|l| l.contains("Visible dormant sessions receive jump numbers (1-20)."))
+            .position(|l| l.contains("Visible dormant sessions receive jump numbers."))
             .expect("description line rendered");
         let hint_idx = lines
             .iter()
@@ -4203,7 +4210,7 @@ mod tests {
     #[test]
     fn draw_settings_remember_expanded_shows_on_when_toggled_on() {
         let mut st = settings_view();
-        st.settings_move_cursor(1); // RememberExpanded
+        st.settings_move_cursor(2); // RememberExpanded
         st.settings_step_right();
         let text = render_to_string(&st);
         let row = text
@@ -4226,7 +4233,7 @@ mod tests {
     #[test]
     fn draw_settings_clear_dormant_on_attach_shows_on_when_toggled_on() {
         let mut st = settings_view();
-        st.settings_move_cursor(3); // ClearDormantOnAttach
+        st.settings_move_cursor(4); // ClearDormantOnAttach
         st.settings_step_right();
         let text = render_to_string(&st);
         let row = text
@@ -4246,7 +4253,7 @@ mod tests {
     #[test]
     fn draw_settings_session_metric_cycles_through_labels() {
         let mut st = settings_view();
-        st.settings_move_cursor(2); // SessionMetric
+        st.settings_move_cursor(3); // SessionMetric
         st.settings_step_right();
         let text = render_to_string(&st);
         let row = text
@@ -4337,7 +4344,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_shortcut_color_shows_radio_glyphs() {
         let mut st = settings_view();
-        st.settings_move_cursor(9); // ShortcutColor
+        st.settings_move_cursor(10); // ShortcutColor
         st.settings_step_right();
         let text = render_to_string(&st);
         assert!(text.contains("●"));
@@ -4347,7 +4354,7 @@ mod tests {
     #[test]
     fn draw_settings_expanded_palette_shows_swatches_and_checkboxes() {
         let mut st = settings_view();
-        st.settings_move_cursor(8); // Palette
+        st.settings_move_cursor(9); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4363,7 +4370,7 @@ mod tests {
     #[test]
     fn draw_settings_shows_static_color_value_when_policy_is_static() {
         let mut st = settings_view();
-        st.settings_move_cursor(7); // ColorPolicy row
+        st.settings_move_cursor(8); // ColorPolicy row
         st.settings_step_right(); // Rotate -> Random
         st.settings_step_right(); // Random -> Static
         st.static_color = "magenta".to_string();
@@ -4437,23 +4444,25 @@ mod tests {
     }
 
     #[test]
-    fn draw_settings_row_eleven_shows_the_alt_glyph_jump_label() {
-        // Inbox icon (row 11) sits below the fold at the default 80x20 size;
+    fn draw_settings_row_twelve_shows_the_alt_glyph_jump_label() {
+        // Inbox icon (row 12) sits below the fold at the default 80x20 size;
         // needs a taller viewport to render.
-        let text = render_to_string_sized(&settings_view(), 80, 26);
-        let row = text
-            .lines()
-            .find(|line| line.contains("Inbox icon"))
-            .expect("Inbox icon row (jump number 11) is rendered");
-        // Strip margin and frame border to check the actual content.
-        let content = row.chars().skip(3).collect::<String>();
-        assert!(content.starts_with("│⌥1"), "row 11 (Inbox icon) shows the Alt+1 jump label: {row:?}");
+        let inbox_row = |st: &PickerState| {
+            let text = render_to_string_sized(st, 80, 28);
+            let row = text.lines().find(|line| line.contains("Inbox icon")).expect("Inbox icon row is rendered").to_string();
+            // Strip margin and frame border to check the actual content.
+            row.chars().skip(3).collect::<String>()
+        };
+        let mut st = settings_view();
+        assert!(inbox_row(&st).starts_with("│⌥2"), "row 12 shows the Alt+2 jump label");
+        st.zero_based_jumps = true;
+        assert!(inbox_row(&st).starts_with("│⌥1"), "zero-based, row 12 is reached with Alt+1");
     }
 
     #[test]
     fn draw_settings_child_color_option_rows_are_unchanged_by_jump_numbering() {
         let mut st = settings_view();
-        st.settings_move_cursor(9); // ShortcutColor
+        st.settings_move_cursor(10); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4471,7 +4480,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_color_options() {
         let mut st = settings_view();
-        st.settings_move_cursor(9); // ShortcutColor
+        st.settings_move_cursor(10); // ShortcutColor
         st.settings_step_right(); // expand
         let text = render_to_string(&st);
         let row = text
@@ -4486,7 +4495,7 @@ mod tests {
     #[test]
     fn draw_settings_gutter_bar_continues_through_expanded_palette_rows() {
         let mut st = settings_view();
-        st.settings_move_cursor(8); // Palette
+        st.settings_move_cursor(9); // Palette
         st.settings_step_right(); // expand
         // Taller than the usual 80x20: section headers and the added Show
         // shortcuts/Shortcut color/Border color
@@ -4539,7 +4548,7 @@ mod tests {
     fn draw_settings_expanded_palette_child_rows_dim_too_when_both_color_policies_are_static() {
         let mut st = settings_view();
         st.new_group_color_policy = ColorPolicy::Static;
-        st.settings_jump(9); // Palette, expands to first active swatch
+        st.settings_jump(10); // Palette, expands to first active swatch
         let backend = TestBackend::new(80, 31);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();
@@ -4663,7 +4672,7 @@ mod tests {
     #[test]
     fn draw_settings_selection_stays_aligned_with_cursor_after_headers_are_spliced_in() {
         let mut st = settings_view();
-        st.settings_move_cursor(1); // RememberExpanded: 2nd row in the model's flat, header-free list
+        st.settings_move_cursor(2); // RememberExpanded: 2nd row in the model's flat, header-free list
         let backend = TestBackend::new(80, 20);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|f| draw(f, &st)).unwrap();

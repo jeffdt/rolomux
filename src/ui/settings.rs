@@ -39,14 +39,25 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
         let line = match row {
             SettingsRow::DormantNumbering => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Number dormant sessions",
                 value(dormant_numbering_label(state.number_dormant_sessions)),
                 changed,
                 selected,
                 width,
             ),
+            SettingsRow::JumpKeys => settings_row_line(
+                *row,
+                state.zero_based_jumps,
+                "Jump keys",
+                value(if state.zero_based_jumps { "0-9" } else { "1-0" }),
+                changed,
+                selected,
+                width,
+            ),
             SettingsRow::RememberExpanded => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Remember expanded sessions",
                 value(remember_expanded_label(state.remember_expanded_sessions)),
                 changed,
@@ -55,6 +66,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::SessionMetric => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Session metadata",
                 value(session_metric_label(state.session_metric)),
                 changed,
@@ -63,6 +75,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::ClearDormantOnAttach => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Clear dormant on attach",
                 value(clear_dormant_on_attach_label(state.clear_dormant_on_attach)),
                 changed,
@@ -71,6 +84,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::ShortcutVisibility => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Show shortcuts",
                 value(always_show_shortcuts_label(state.always_show_shortcuts)),
                 changed,
@@ -79,6 +93,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::SearchWindowNames => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Search window names",
                 value(if state.search_window_names { "On" } else { "Off" }),
                 changed,
@@ -86,10 +101,11 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
                 width,
             ),
             SettingsRow::InboxIcon => {
-                settings_row_line(*row, "Inbox icon", value(&state.inbox_icon), changed, selected, width)
+                settings_row_line(*row, state.zero_based_jumps, "Inbox icon", value(&state.inbox_icon), changed, selected, width)
             }
             SettingsRow::BorderColorPolicy => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Border color",
                 mode_with_static_swatch(
                     color_policy_label(state.border_color_policy),
@@ -101,6 +117,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::ShortcutColor => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 &expandable_label("Shortcut highlight color", state.shortcut_color_expanded()),
                 swatch_value(&state.shortcut_color),
                 changed,
@@ -112,6 +129,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             }
             SettingsRow::ColorPolicy => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "New group color",
                 mode_with_static_swatch(
                     color_policy_label(state.new_group_color_policy),
@@ -123,6 +141,7 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             ),
             SettingsRow::Palette => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 &expandable_label("Palette", state.palette_expanded()),
                 value(&active_count_label(state.active_palette.len())),
                 changed,
@@ -134,10 +153,11 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
                 settings_checkbox_line(name, *active, selected)
             }
             SettingsRow::CaretStyle => {
-                settings_row_line(*row, "Caret style", value(state.caret_style.glyph()), changed, selected, width)
+                settings_row_line(*row, state.zero_based_jumps, "Caret style", value(state.caret_style.glyph()), changed, selected, width)
             }
             SettingsRow::CaretBlink => settings_row_line(
                 *row,
+                state.zero_based_jumps,
                 "Caret blink",
                 value(caret_blink_label(state.caret_blink)),
                 changed,
@@ -145,20 +165,20 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
                 width,
             ),
             SettingsRow::BackgroundBadge => {
-                settings_row_line(*row, "Background badge", value(&state.background_badge), changed, selected, width)
+                settings_row_line(*row, state.zero_based_jumps, "Background badge", value(&state.background_badge), changed, selected, width)
             }
             SettingsRow::AgentBadges => {
-                settings_row_line(*row, "Agent badges", value(caret_blink_label(state.agent_badges)), changed, selected, width)
+                settings_row_line(*row, state.zero_based_jumps, "Agent badges", value(caret_blink_label(state.agent_badges)), changed, selected, width)
             }
             SettingsRow::AgentAutoRefresh => {
-                settings_row_line(*row, "Auto refresh", value(caret_blink_label(state.agent_auto_refresh)), changed, selected, width)
+                settings_row_line(*row, state.zero_based_jumps, "Auto refresh", value(caret_blink_label(state.agent_auto_refresh)), changed, selected, width)
             }
             SettingsRow::StaleAfter => {
                 let label = match state.stale_after_hours {
                     0 => "Off".to_string(),
                     h => format!("{h}h"),
                 };
-                settings_row_line(*row, "Stale after", value(&label), changed, selected, width)
+                settings_row_line(*row, state.zero_based_jumps, "Stale after", value(&label), changed, selected, width)
             }
         };
         let dim_unused_palette = match row {
@@ -234,12 +254,12 @@ fn gutter_span() -> Span<'static> {
 
 /// The 2-character jump-number label for a top-level row (reusing the
 /// session list's `⌥N` glyph via `jump_label`), or a blank placeholder for
-/// a child row that has none. Settings always has rows 11-17 on screen, so
+/// a child row that has none. Settings always has rows 11-18 on screen, so
 /// unlike the session list's `wide_numbering` flag this padding is
 /// unconditional here -- there's no narrower case to optimize for.
-fn settings_number_span(row: SettingsRow, selected: bool) -> Vec<Span<'static>> {
+fn settings_number_span(row: SettingsRow, zero_based: bool, selected: bool) -> Vec<Span<'static>> {
     match row.jump_number() {
-        Some(n) => vec![Span::styled(jump_label(n), secondary(selected)), Span::raw(" ")],
+        Some(n) => vec![Span::styled(jump_label(n, zero_based), secondary(selected)), Span::raw(" ")],
         None if row.is_top_level() => vec![Span::raw("   ")],
         None => vec![],
     }
@@ -272,6 +292,7 @@ const CHANGED_COLOR: Color = Color::Yellow;
 /// a `CHANGED_MARKER`; spans that already carry a color (swatches) keep it.
 fn settings_row_line(
     row: SettingsRow,
+    zero_based: bool,
     label: &str,
     value: Vec<Span<'static>>,
     changed: bool,
@@ -279,7 +300,7 @@ fn settings_row_line(
     width: u16,
 ) -> Line<'static> {
     let mut spans = vec![gutter_span()];
-    spans.extend(settings_number_span(row, selected));
+    spans.extend(settings_number_span(row, zero_based, selected));
     spans.push(Span::styled(label.to_string(), Style::default().add_modifier(Modifier::BOLD)));
     let value_style = if changed { Style::default().fg(CHANGED_COLOR) } else { secondary(selected) };
     let mut right: Vec<Span<'static>> = Vec::new();
@@ -455,7 +476,7 @@ mod tests {
 
     #[test]
     fn settings_row_line_pushes_the_value_flush_right_with_one_cell_of_padding() {
-        let line = settings_row_line(SettingsRow::DormantNumbering, "Number dormant sessions", vec![Span::raw("Picker")], false, false, 40);
+        let line = settings_row_line(SettingsRow::DormantNumbering, false, "Number dormant sessions", vec![Span::raw("Picker")], false, false, 40);
         let text = rendered(&line);
         assert_eq!(line.width(), 39, "fills the row except the trailing padding cell");
         let left = "\u{2502}1  Number dormant sessions";
@@ -465,7 +486,7 @@ mod tests {
 
     #[test]
     fn settings_row_line_marks_a_changed_value_in_the_accent_color() {
-        let line = settings_row_line(SettingsRow::CaretBlink, "Caret blink", vec![Span::raw("On")], true, false, 40);
+        let line = settings_row_line(SettingsRow::CaretBlink, false, "Caret blink", vec![Span::raw("On")], true, false, 40);
         let marker = line.spans.iter().find(|s| s.content == CHANGED_MARKER).expect("changed marker present");
         assert_eq!(marker.style.fg, Some(CHANGED_COLOR));
         let value = line.spans.last().unwrap();
@@ -476,7 +497,7 @@ mod tests {
 
     #[test]
     fn settings_row_line_leaves_an_unchanged_value_unmarked_and_dim() {
-        let line = settings_row_line(SettingsRow::CaretBlink, "Caret blink", vec![Span::raw("Off")], false, false, 40);
+        let line = settings_row_line(SettingsRow::CaretBlink, false, "Caret blink", vec![Span::raw("Off")], false, false, 40);
         assert!(!rendered(&line).contains(CHANGED_MARKER.trim()));
         assert_eq!(line.spans.last().unwrap().style.fg, Some(DIM));
     }
@@ -485,6 +506,7 @@ mod tests {
     fn a_changed_swatch_keeps_its_own_color() {
         let line = settings_row_line(
             SettingsRow::BorderColorPolicy,
+            false,
             "Border color",
             mode_with_static_swatch("Static", Some("red")),
             true,
@@ -501,6 +523,7 @@ mod tests {
     fn draw_settings_shows_palette_row_with_active_count() {
         let line = settings_row_line(
             SettingsRow::Palette,
+            false,
             &expandable_label("Palette", false),
             vec![Span::raw(active_count_label(6))],
             false,

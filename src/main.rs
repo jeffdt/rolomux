@@ -18,7 +18,7 @@ use ratatui::Terminal;
 use std::io::{self, stdout};
 use std::time::{Duration, Instant};
 use tmux::{apply_action, publish_target, RealTmux, Tmux};
-use input::{is_help_dismiss_key, map_agents_key, map_altitude_key, map_key, map_search_key, map_settings_key, AgentsInput, AltitudeInput, Input, SearchInput, SettingsInput};
+use input::{is_help_dismiss_key, map_agents_key, map_altitude_key, map_key, map_search_key, map_settings_key, shift_jump_digit, AgentsInput, AltitudeInput, Input, SearchInput, SettingsInput};
 use ui::draw;
 
 const HELP: &str = "\
@@ -648,7 +648,7 @@ fn event_loop(
                             SearchInput::Up | SearchInput::Down | SearchInput::Expand | SearchInput::Collapse | SearchInput::ToggleFocusMode | SearchInput::None => {}
                         }
                     } else {
-                        let input = map_key(key);
+                        let input = map_key(shift_jump_digit(key, state.zero_based_jumps));
                         if state.moving_window().is_some() {
                             match input {
                                 Input::Up | Input::Down => {
@@ -797,7 +797,7 @@ fn event_loop(
                             SearchInput::Up | SearchInput::Down | SearchInput::Expand | SearchInput::Collapse | SearchInput::ToggleFocusMode | SearchInput::None => {}
                         }
                     } else {
-                        let input = map_altitude_key(key);
+                        let input = map_altitude_key(shift_jump_digit(key, state.zero_based_jumps));
                         if state.moving_session().is_some() {
                             match input {
                                 AltitudeInput::Up => state.group_move_cursor(-1),
@@ -857,7 +857,7 @@ fn event_loop(
                         }
                     }
                 }
-                Mode::Settings => match map_settings_key(key) {
+                Mode::Settings => match map_settings_key(shift_jump_digit(key, state.zero_based_jumps)) {
                     // An armed reset-all swallows any other key as its cancel,
                     // so a stray keypress can't also act on the row.
                     input if state.settings_reset_all_armed() && input != SettingsInput::ResetAll => {
@@ -878,7 +878,7 @@ fn event_loop(
                 },
                 Mode::Agents => {
                     state.clear_park_warning();
-                    match map_agents_key(key) {
+                    match map_agents_key(shift_jump_digit(key, state.zero_based_jumps)) {
                         AgentsInput::Up => state.agent_move(-1),
                         AgentsInput::Down => state.agent_move(1),
                         AgentsInput::Select => {

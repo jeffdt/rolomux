@@ -159,6 +159,7 @@ pub struct PickerState {
     pub always_show_shortcuts: bool,
     pub caret_style: CaretStyle,
     pub caret_blink: bool,
+    pub zero_based_jumps: bool,
     /// Whether the full-shortcut overlay (opened by `?`) is currently
     /// showing. Never persisted -- each fresh popup starts closed, same as
     /// `remember_expanded_sessions` off. See `help_visible`.
@@ -257,6 +258,7 @@ impl PickerState {
             always_show_shortcuts: config.always_show_shortcuts,
             caret_style: config.caret_style,
             caret_blink: config.caret_blink,
+            zero_based_jumps: config.zero_based_jumps,
             help_visible: false,
             inbox_icon: config.inbox_icon.clone(),
             settings_ui: SettingsUiState::default(),
@@ -565,6 +567,7 @@ impl PickerState {
         config.always_show_shortcuts = self.always_show_shortcuts;
         config.caret_style = self.caret_style;
         config.caret_blink = self.caret_blink;
+        config.zero_based_jumps = self.zero_based_jumps;
         config.expanded = self.expanded_list();
     }
 
