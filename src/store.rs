@@ -123,6 +123,8 @@ pub struct Config {
     /// Agent view leaves out agents that are working.
     pub agents_hide_working: bool,
     pub number_dormant_sessions: bool,
+    /// Jump keys run 0-9 (then Option+0-9) instead of 1-9,0.
+    pub zero_based_jumps: bool,
     pub clear_dormant_on_attach: bool,
     pub search_window_names: bool,
     pub new_group_color_policy: ColorPolicy,
@@ -173,6 +175,7 @@ impl Default for Config {
             agents_layout: AgentLayout::default(),
             agents_hide_working: false,
             number_dormant_sessions: true,
+            zero_based_jumps: false,
             clear_dormant_on_attach: false,
             search_window_names: false,
             new_group_color_policy: ColorPolicy::default(),
@@ -213,6 +216,8 @@ struct RawSettings {
     #[serde(default)]
     number_dormant_sessions: Option<bool>,
     #[serde(default)]
+    zero_based_jumps: Option<bool>,
+    #[serde(default)]
     clear_dormant_on_attach: Option<bool>,
     #[serde(default)]
     search_window_names: Option<bool>,
@@ -252,6 +257,7 @@ struct RawSettings {
 #[derive(serde::Serialize)]
 struct OutSettings {
     number_dormant_sessions: bool,
+    zero_based_jumps: bool,
     clear_dormant_on_attach: bool,
     search_window_names: bool,
     new_group_color_policy: String,
@@ -441,6 +447,7 @@ impl Config {
             agents_layout,
             agents_hide_working: raw.agents_hide_working,
             number_dormant_sessions: raw.settings.number_dormant_sessions.unwrap_or(true),
+            zero_based_jumps: raw.settings.zero_based_jumps.unwrap_or(false),
             clear_dormant_on_attach: raw.settings.clear_dormant_on_attach.unwrap_or(false),
             search_window_names: raw.settings.search_window_names.unwrap_or(false),
             new_group_color_policy,
@@ -503,6 +510,7 @@ impl Config {
             agents_hide_working: self.agents_hide_working,
             settings: OutSettings {
                 number_dormant_sessions: self.number_dormant_sessions,
+                zero_based_jumps: self.zero_based_jumps,
                 clear_dormant_on_attach: self.clear_dormant_on_attach,
                 search_window_names: self.search_window_names,
                 new_group_color_policy: self.new_group_color_policy.as_config_str().to_string(),

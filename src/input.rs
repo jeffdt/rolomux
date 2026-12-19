@@ -105,6 +105,19 @@ pub fn map_altitude_key(key: KeyEvent) -> AltitudeInput {
     }
 }
 
+/// With zero-based jump keys, `0` reaches the first target, so each digit is
+/// rewritten to the key the default 1-9,0 layout uses for the same slot,
+/// letting every key mapper keep a single numbering.
+pub fn shift_jump_digit(key: KeyEvent, zero_based: bool) -> KeyEvent {
+    match key.code {
+        KeyCode::Char(c @ '0'..='9') if zero_based => {
+            let shifted = if c == '9' { '0' } else { (c as u8 + 1) as char };
+            KeyEvent { code: KeyCode::Char(shifted), ..key }
+        }
+        _ => key,
+    }
+}
+
 /// Semantic action produced by a key press in the agent view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentsInput {
@@ -555,5 +568,15 @@ mod tests {
         assert!(is_help_dismiss_key(key(KeyCode::Char('q'))));
         assert!(!is_help_dismiss_key(key(KeyCode::Char('x'))));
         assert!(!is_help_dismiss_key(key(KeyCode::Enter)));
+    }
+
+    #[test]
+    fn shift_jump_digit_maps_zero_based_keys_onto_the_default_layout() {
+        assert_eq!(map_key(shift_jump_digit(key(KeyCode::Char('0')), true)), Input::Switch(1));
+        assert_eq!(map_key(shift_jump_digit(key(KeyCode::Char('9')), true)), Input::Switch(10));
+        assert_eq!(map_key(shift_jump_digit(alt(KeyCode::Char('0')), true)), Input::Switch(11));
+        assert_eq!(map_key(shift_jump_digit(alt(KeyCode::Char('9')), true)), Input::Switch(20));
+        assert_eq!(map_key(shift_jump_digit(key(KeyCode::Char('0')), false)), Input::Switch(10));
+        assert_eq!(shift_jump_digit(key(KeyCode::Char('j')), true), key(KeyCode::Char('j')));
     }
 }

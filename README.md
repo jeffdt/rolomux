@@ -73,7 +73,7 @@ bind C new-session \; command-prompt -I "" "rename-session '%%'" \; command-prom
 | Key | Action |
 | --- | --- |
 | `↵` | Switch to the selected session/window and close |
-| `1`-`9`, `0` | Switch to session 1-10 immediately (`0` = the 10th) |
+| `1`-`9`, `0` | Switch to session 1-10 immediately (`0` = the 10th; see **Jump keys** to start at `0` instead) |
 | `M-1`-`M-9`, `M-0` | Switch to session 11-20 immediately (Option/Alt; `M-1` = 11th ... `M-0` = 20th) |
 | `j` / `k` | Move the cursor, wrapping between the top and bottom (also `↓` / `↑`) |
 | `l` / `→` | Expand a session's window tree |
@@ -249,6 +249,7 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 **Behavior**
 
 - **Number dormant sessions.** Whether visible dormant sessions are included in jump numbering (sessions 1-20).
+- **Jump keys.** `1-0` by default: `1`-`9` then `0`, and `⌥1`-`⌥9` then `⌥0`. Set it to `0-9` to start every numbered list (sessions, agents, Settings rows) at `0`, so `0` reaches the first target and `⌥9` the 20th.
 - **Remember expanded sessions.** Off by default (every popup starts fully collapsed). When on, expanding or collapsing a session's window tree (`l`/`h`/`z`) persists across popups, so the sessions you're actively jumping between stay expanded.
 - **Clear dormant on attach.** Off by default. When on, opening rolomux while attached to a dormant session or window clears that flag, so you don't have to remember to press `d` yourself.
 - **Session metadata.** Whether the row's trailing timestamp shows time since last activity (**Recency**, default), time since the session was created (**Age**), or is omitted entirely (**Hidden**).
@@ -277,7 +278,7 @@ Each row shows a jump number in its gutter; pressing it jumps straight to that r
 | `j` / `k` | Move between rows, wrapping between the first and last row (also `↓` / `↑`) |
 | `h` / `l` | Cycle a value / expand-collapse a color picker (also `←` / `→`) |
 | `Space` / `Enter` | Toggle or activate the selected row |
-| `1`-`9`, `0`, `M-1`-`M-7` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-7` = rows 11-17) |
+| `1`-`9`, `0`, `M-1`-`M-8` | Jump directly to a row by its gutter number and activate it (`0` = the 10th row, `M-1`-`M-8` = rows 11-18) |
 | `c` | Cycle the selected color row |
 | `r` | Reset the selected row to its default |
 | `R` | Reset every setting to its default (press twice to confirm; groups and sessions are untouched) |
