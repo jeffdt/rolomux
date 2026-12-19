@@ -107,7 +107,7 @@ These are deliberate and have driven past work. Do not reverse them casually.
   considered for the second decade instead and rejected: without the kitty
   keyboard protocol, most terminals can't reliably deliver a `Ctrl` modifier
   on digit keys (confirmed empirically, not every digit even round-trips). The agent view is a deliberate, view-local exception: its
-  rows are numbered 1-9 by urgency, so numbers there mean "jumpable agent"
+  rows are numbered 1-20 by urgency, so numbers there mean "jumpable agent"
   and can change between opens; tree numbering is unaffected.
 - **Test seams.** tmux access sits behind a trait so the UI and model are
   testable without a live tmux. Keep new I/O behind seams like these.

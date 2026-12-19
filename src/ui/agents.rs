@@ -103,6 +103,9 @@ fn state_age(row: &AgentRow) -> String {
 struct LeadColumns {
     /// The `●` slot marking the window the popup was opened from.
     here: bool,
+    /// A spacer after the jump number, so a two-character `⌥N` label is not
+    /// jammed against the glyph once rows run past 10.
+    wide_numbers: bool,
 }
 
 /// The row's session and window names, each capped at its own max width.
@@ -123,7 +126,8 @@ fn label_len(row: &AgentRow) -> usize {
 fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>) -> ListItem<'static> {
     // Gray like the tree's badge for a dormant agent.
     let color = if row.dormant { Color::DarkGray } else { agent_color(row.state) };
-    let label = if number <= 9 { jump_label(number) } else { "  ".to_string() };
+    let label = if number <= 20 { jump_label(number) } else { "  ".to_string() };
+    let label = if lead.wide_numbers { format!("{label} ") } else { label };
     let (name, window) = label_parts(row);
     let window = format!("{window}{}", " ".repeat(label_width.saturating_sub(label_len(row))));
     let badge_cell = if badge_width == 0 {
@@ -134,7 +138,7 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
         " ".repeat(badge_width + 1)
     };
     let lead_width = 2 * (1 + lead.here as usize);
-    let prefix_width = 1 + 2 + lead_width + label_width + badge_cell.chars().count() + PATH_GAP.len();
+    let prefix_width = 1 + 2 + lead.wide_numbers as usize + lead_width + label_width + badge_cell.chars().count() + PATH_GAP.len();
     let age_cell = if age_width == 0 { 0 } else { age_width + 2 };
     let path_room = width.saturating_sub(prefix_width + age_cell);
     let path = truncate_end(&tilde_home(&row.path, home), path_room);
@@ -239,7 +243,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             .max()
             .unwrap_or(0);
         let age_width = rows.iter().map(|r| state_age(r).chars().count()).max().unwrap_or(0);
-        let lead = LeadColumns { here: rows.iter().any(|r| r.here) };
+        let lead = LeadColumns { here: rows.iter().any(|r| r.here), wide_numbers: rows.len() > 10 };
         let mut current: Option<Section> = None;
         let mut working_start: Option<usize> = None;
         for (i, row) in rows.iter().enumerate() {
@@ -386,10 +390,13 @@ mod tests {
         assert!(text_of(&buf)[row_with(&buf, "beta") as usize].contains("│1 ? beta"));
         assert!(text_of(&buf)[row_with(&buf, "gamma") as usize].contains("│2 ✓ gamma"));
         assert!(still(&text_of(&buf)[row_with(&buf, "alpha") as usize]).contains("│3 · alpha"), "working rows spin");
-        let many = state_with((0..11).map(|i| (Box::leak(format!("s{i:02}").into_boxed_str()) as &str, vec![pane("%1", AgentState::Working, "/p")])).collect());
+        let many = state_with((0..21).map(|i| (Box::leak(format!("s{i:02}").into_boxed_str()) as &str, vec![pane("%1", AgentState::Working, "/p")])).collect());
         let buf = render_sized(&many, 40);
-        assert!(still(&text_of(&buf)[row_with(&buf, "s08") as usize]).contains("│9 · s08"));
-        assert!(still(&text_of(&buf)[row_with(&buf, "s09") as usize]).contains("│  · s09"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "s08") as usize]).contains("│9  · s08"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "s09") as usize]).contains("│0  · s09"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "s10") as usize]).contains("│⌥1 · s10"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "s19") as usize]).contains("│⌥0 · s19"));
+        assert!(still(&text_of(&buf)[row_with(&buf, "s20") as usize]).contains("│   · s20"));
     }
 
     fn render_sized(st: &PickerState, height: u16) -> Buffer {
