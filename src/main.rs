@@ -873,32 +873,35 @@ fn event_loop(
                     SettingsInput::Exit => state.exit_settings(),
                     SettingsInput::None => {}
                 },
-                Mode::Agents => match map_agents_key(key) {
-                    AgentsInput::Up => state.agent_move(-1),
-                    AgentsInput::Down => state.agent_move(1),
-                    AgentsInput::Select => {
-                        if let Some(action) = state.agent_selected_action() {
-                            return Ok(Some(action));
+                Mode::Agents => {
+                    state.clear_park_warning();
+                    match map_agents_key(key) {
+                        AgentsInput::Up => state.agent_move(-1),
+                        AgentsInput::Down => state.agent_move(1),
+                        AgentsInput::Select => {
+                            if let Some(action) = state.agent_selected_action() {
+                                return Ok(Some(action));
+                            }
                         }
-                    }
-                    AgentsInput::Jump(n) => {
-                        if let Some(action) = state.action_for_agent_number(n) {
-                            return Ok(Some(action));
+                        AgentsInput::Jump(n) => {
+                            if let Some(action) = state.action_for_agent_number(n) {
+                                return Ok(Some(action));
+                            }
                         }
+                        AgentsInput::ToggleTree => state.exit_agents(),
+                        AgentsInput::ToggleFocusMode => state.toggle_focus_mode(),
+                        AgentsInput::TogglePeek => state.toggle_peek(),
+                        AgentsInput::ToggleSort => state.toggle_agent_sort(),
+                        AgentsInput::ToggleLayout => state.toggle_agent_layout(),
+                        AgentsInput::ToggleHideWorking => state.toggle_agent_hide_working(),
+                        AgentsInput::ToggleDormant => state.toggle_agent_dormant(),
+                        AgentsInput::TogglePin => state.toggle_agent_pin(),
+                        AgentsInput::Refresh => state.refresh_agents(tmux.gather().agents),
+                        AgentsInput::Search => state.enter_search(),
+                        AgentsInput::Quit => return Ok(None),
+                        AgentsInput::None => {}
                     }
-                    AgentsInput::ToggleTree => state.exit_agents(),
-                    AgentsInput::ToggleFocusMode => state.toggle_focus_mode(),
-                    AgentsInput::TogglePeek => state.toggle_peek(),
-                    AgentsInput::ToggleSort => state.toggle_agent_sort(),
-                    AgentsInput::ToggleLayout => state.toggle_agent_layout(),
-                    AgentsInput::ToggleHideWorking => state.toggle_agent_hide_working(),
-                    AgentsInput::ToggleDormant => state.toggle_agent_dormant(),
-                    AgentsInput::TogglePin => state.toggle_agent_pin(),
-                    AgentsInput::Refresh => state.refresh_agents(tmux.gather().agents),
-                    AgentsInput::Search => state.enter_search(),
-                    AgentsInput::Quit => return Ok(None),
-                    AgentsInput::None => {}
-                },
+                }
             }
         }
     }

@@ -82,6 +82,7 @@ impl PickerState {
     pub fn toggle_agent_dormant(&mut self) {
         let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };
         let id = row.pane_id;
+        self.park_blocked = row.pinned;
         if row.pinned || (row.dormant && !self.is_pane_dormant(&id)) {
             return;
         }
@@ -91,6 +92,16 @@ impl PickerState {
             }
         });
         self.dirty = true;
+    }
+
+    /// The footer warning after `d` on a pinned agent, or `None`.
+    pub fn park_blocked_warning(&self) -> Option<&'static str> {
+        self.park_blocked.then_some("Remove pin to park")
+    }
+
+    /// Drop the one-shot blocked-park warning (any other key).
+    pub fn clear_park_warning(&mut self) {
+        self.park_blocked = false;
     }
 
     /// Pins the selected agent to the top of the view, or unpins it, keeping it selected.

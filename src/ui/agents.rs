@@ -280,7 +280,10 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
 
     let footer = Paragraph::new(vec![
         footer_rule_line(chunks[3].width, state),
-        styled_hint(&agents_footer_hint(state), color_from_name(&state.shortcut_color)),
+        match state.park_blocked_warning() {
+            Some(warning) => Line::from(Span::styled(warning, Style::default().fg(WARNING).add_modifier(Modifier::BOLD))),
+            None => styled_hint(&agents_footer_hint(state), color_from_name(&state.shortcut_color)),
+        },
     ]);
     frame.render_widget(footer, chunks[3]);
 }
@@ -692,6 +695,19 @@ mod tests {
         let pinned = lines.iter().position(|l| l.contains("PINNED")).unwrap();
         assert!(lines[pinned + 1].contains("alpha") || lines[pinned + 1].contains("beta") || lines[pinned + 1].contains("gamma"));
         assert!(lines[pinned + 2].trim_matches(|c: char| !c.is_alphanumeric()).is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn parking_a_pinned_agent_warns_in_the_footer_until_the_next_key() {
+        let mut st = mixed();
+        st.toggle_agent_pin();
+        st.toggle_agent_dormant();
+        assert!(text_of(&render(&st, None)).join("\n").contains("Remove pin to park"));
+        st.clear_park_warning();
+        assert!(!text_of(&render(&st, None)).join("\n").contains("Remove pin to park"));
+        st.toggle_agent_pin();
+        st.toggle_agent_dormant();
+        assert!(st.park_blocked_warning().is_none(), "unpinned agents park without a warning");
     }
 
     #[test]
