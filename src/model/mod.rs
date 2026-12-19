@@ -26,11 +26,9 @@ mod quick_create;
 
 mod create;
 pub use create::{CreateStage, PendingCreate};
-// CreatePlacement is re-exported for use in main.rs's test fixtures
-// (which construct PendingCreate values with explicit CreatePlacement::AboveSelected),
-// even though no non-test production code path reads it directly.
-#[allow(unused_imports)]
-pub use create::{BreakOutSource, CreatePlacement};
+pub use create::CreatePlacement;
+#[cfg(test)]
+pub use create::BreakOutSource;
 use create::CreatePrompt;
 
 mod search;
@@ -104,9 +102,12 @@ pub struct PickerState {
     /// In-flight session/window rename buffer; `Some` while a rename is in progress.
     rename_edit: Option<String>,
     /// In-flight `⇧N` quick-create buffer; `Some` while naming a new empty
-    /// group placed above the currently-selected session's group. See
+    /// group placed below the currently-selected session's group. See
     /// `src/model/quick_create.rs`.
     quick_create_edit: Option<String>,
+    /// Set when the in-flight quick-create came from `b` on a session: the
+    /// new group takes that session with it instead of starting empty.
+    quick_create_carries_session: bool,
     /// In-flight two-stage session-create buffer; `Some` while naming a new
     /// session (session-name stage, then optional window-name stage). See
     /// `src/model/create.rs`.
@@ -228,6 +229,7 @@ impl PickerState {
             moving_session: None,
             rename_edit: None,
             quick_create_edit: None,
+            quick_create_carries_session: false,
             create_prompt: None,
             pending_window_move: None,
             pending_kill: None,

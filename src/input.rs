@@ -27,8 +27,8 @@ pub enum Input {
     TogglePeek,
     OpenHelp,
     Rename,
-    QuickCreate,
-    NewSession,
+    NewParent,
+    New,
     BreakOut,
     Kill,
     Quit,
@@ -66,7 +66,6 @@ pub enum AltitudeInput {
     EnterSearch,
     Switch(usize),
     OpenHelp,
-    NewSessionInGroup,
     Quit,
     None,
 }
@@ -78,9 +77,9 @@ pub enum AltitudeInput {
 /// sessions (`DescendInto`) rather than renaming, `x` deletes a group (same
 /// key as session-mode Kill) leaving `d` reserved/unmapped, and `g`/`Esc`
 /// descend back to session mode while `q` quits the picker outright -- the
-/// same digit-decoding as `map_key` reaches groups 1-20. `n` and `⇧N` mean
-/// the same thing at both altitudes: `n` creates a session (here, appended to
-/// the highlighted group) and `⇧N` creates a group.
+/// same digit-decoding as `map_key` reaches groups 1-20. `n` creates the thing
+/// at the cursor's altitude, here a group; `⇧N` (one altitude up) has nothing
+/// above a group, so it is unmapped.
 pub fn map_altitude_key(key: KeyEvent) -> AltitudeInput {
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -89,8 +88,7 @@ pub fn map_altitude_key(key: KeyEvent) -> AltitudeInput {
         KeyCode::Char('K') | KeyCode::Up if shift => AltitudeInput::MoveUp,
         KeyCode::Char('j') | KeyCode::Down => AltitudeInput::Down,
         KeyCode::Char('k') | KeyCode::Up => AltitudeInput::Up,
-        KeyCode::Char('N') if shift => AltitudeInput::New,
-        KeyCode::Char('n') => AltitudeInput::NewSessionInGroup,
+        KeyCode::Char('n') => AltitudeInput::New,
         KeyCode::Char('r') => AltitudeInput::Rename,
         KeyCode::Enter => AltitudeInput::DescendInto,
         KeyCode::Char('c') => AltitudeInput::CycleColor,
@@ -246,12 +244,12 @@ pub fn map_key(key: KeyEvent) -> Input {
         KeyCode::Char('J') | KeyCode::Down if shift => Input::MoveDown,
         KeyCode::Char('D') if shift => Input::UndormantAll,
         KeyCode::Char('F') if shift => Input::TogglePeek,
-        KeyCode::Char('N') if shift => Input::QuickCreate,
+        KeyCode::Char('N') if shift => Input::NewParent,
         KeyCode::Char('x') => Input::Kill,
         KeyCode::Char('m') => Input::Move,
         KeyCode::Char('j') | KeyCode::Down => Input::Down,
         KeyCode::Char('k') | KeyCode::Up => Input::Up,
-        KeyCode::Char('n') => Input::NewSession,
+        KeyCode::Char('n') => Input::New,
         KeyCode::Char('b') => Input::BreakOut,
         KeyCode::Char('r') => Input::Rename,
         KeyCode::Char('l') | KeyCode::Right => Input::Expand,
@@ -319,7 +317,7 @@ mod tests {
         assert_eq!(map_altitude_key(key(KeyCode::Char('/'))), AltitudeInput::EnterSearch);
         assert_eq!(map_altitude_key(key(KeyCode::Char('3'))), AltitudeInput::Switch(3));
         assert_eq!(map_altitude_key(alt(KeyCode::Char('1'))), AltitudeInput::Switch(11));
-        assert_eq!(map_altitude_key(key(KeyCode::Char('n'))), AltitudeInput::NewSessionInGroup);
+        assert_eq!(map_altitude_key(key(KeyCode::Char('n'))), AltitudeInput::New);
         assert_eq!(map_altitude_key(key(KeyCode::Char('c'))), AltitudeInput::CycleColor);
         assert_eq!(map_altitude_key(shift(KeyCode::Char('J'))), AltitudeInput::MoveDown);
         assert_eq!(map_altitude_key(shift(KeyCode::Char('K'))), AltitudeInput::MoveUp);
@@ -435,7 +433,7 @@ mod tests {
 
     #[test]
     fn shift_n_quick_creates_a_group() {
-        assert_eq!(map_key(shift(KeyCode::Char('N'))), Input::QuickCreate);
+        assert_eq!(map_key(shift(KeyCode::Char('N'))), Input::NewParent);
     }
 
     #[test]
@@ -444,14 +442,14 @@ mod tests {
     }
 
     #[test]
-    fn plain_n_starts_a_session_create_prompt() {
-        assert_eq!(map_key(key(KeyCode::Char('n'))), Input::NewSession);
+    fn plain_n_creates_at_the_cursor_and_shift_n_one_altitude_up() {
+        assert_eq!(map_key(key(KeyCode::Char('n'))), Input::New);
     }
 
     #[test]
-    fn n_creates_a_session_and_shift_n_creates_a_group_at_group_altitude() {
-        assert_eq!(map_altitude_key(key(KeyCode::Char('n'))), AltitudeInput::NewSessionInGroup);
-        assert_eq!(map_altitude_key(shift(KeyCode::Char('N'))), AltitudeInput::New);
+    fn n_creates_a_group_and_shift_n_does_nothing_at_group_altitude() {
+        assert_eq!(map_altitude_key(key(KeyCode::Char('n'))), AltitudeInput::New);
+        assert_eq!(map_altitude_key(shift(KeyCode::Char('N'))), AltitudeInput::None);
     }
 
     #[test]

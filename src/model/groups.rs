@@ -157,12 +157,12 @@ impl PickerState {
     /// unset (positional default, resolved at render/cycle time from the
     /// live active palette); Random picks once now from the active palette;
     /// Static uses the configured static color. Neither Random nor Static
-    /// retroactively touch any other group. The insertion point is the current
-    /// `group_cursor` position, clamped so the new group never lands after the
+    /// retroactively touch any other group. The insertion point is just below
+    /// `group_cursor`, clamped so the new group never lands after the
     /// inbox, which always occupies the trailing slot (see `ensure_inbox_last`).
     pub fn group_new(&mut self) {
         let color = self.new_group_color();
-        let index = self.insert_group_above(self.group_cursor);
+        let index = self.insert_group_below(self.group_cursor);
         self.groups[index].color = color;
         self.group_cursor = index;
         self.group_edit = Some(String::new());
@@ -182,16 +182,16 @@ impl PickerState {
         }
     }
 
-    /// Insert a fresh, unnamed, memberless group immediately above index
-    /// `at` (pushing whatever was there down a slot), clamped so it can
-    /// never land after the inbox, which always occupies the trailing slot
-    /// (see `ensure_inbox_last`). Returns the actual insertion index --
-    /// callers fill in whatever fields they need (color, name, membership)
-    /// afterward. Shared by `group_new` (inserts above `group_cursor`) and
-    /// `quick_create::commit_quick_create` (inserts above the selected
+    /// Insert a fresh, unnamed, memberless group immediately below index
+    /// `at`, clamped so it can never land after the inbox, which always
+    /// occupies the trailing slot (see `ensure_inbox_last`): below the inbox
+    /// means just above it. Returns the actual insertion index -- callers
+    /// fill in whatever fields they need (color, name, membership)
+    /// afterward. Shared by `group_new` (inserts below `group_cursor`) and
+    /// `quick_create::commit_quick_create` (inserts below the selected
     /// session's current group).
-    pub(super) fn insert_group_above(&mut self, at: usize) -> usize {
-        let index = at.min(self.inbox_index().unwrap_or(self.groups.len()));
+    pub(super) fn insert_group_below(&mut self, at: usize) -> usize {
+        let index = (at + 1).min(self.inbox_index().unwrap_or(self.groups.len()));
         self.groups.insert(index, Group { name: String::new(), members: Vec::new(), color: String::new(), inbox: false });
         index
     }
@@ -259,8 +259,9 @@ impl PickerState {
         let buf = match self.group_edit.take() { Some(b) => b, None => return };
         let name = buf.trim().to_string();
         let gc = self.group_cursor;
+        let is_new = self.groups.get(gc).is_some_and(|g| g.name.is_empty());
         if name.is_empty() {
-            if self.groups.get(gc).map(|g| g.name.is_empty()).unwrap_or(false) {
+            if is_new {
                 self.groups.remove(gc);
                 self.group_cursor = self.group_cursor.min(self.groups.len().saturating_sub(1));
             }
@@ -269,6 +270,9 @@ impl PickerState {
         if let Some(g) = self.groups.get_mut(gc) {
             g.name = name;
             self.dirty = true;
+        }
+        if is_new {
+            self.start_create_in_group(gc);
         }
     }
 
@@ -669,24 +673,41 @@ mod tests {
     }
 
     #[test]
-    fn group_new_inserts_above_highlighted_group() {
+    fn group_new_inserts_below_highlighted_group() {
         let mut st = grouped_state(); // groups: G1=[a], G2=[b], INBOX=[c]
         st.enter_groups();
         st.group_move_cursor(1); // highlight G2
         st.group_new();
-        assert_eq!(st.group_cursor, 1, "cursor lands on the new group");
+        assert_eq!(st.group_cursor, 2, "cursor lands on the new group");
         assert!(st.group_editing(), "drops straight into inline naming");
-        assert_eq!(st.groups[1].name, "", "new unnamed group sits where G2 was (above it)");
+        assert_eq!(st.groups[1].name, "G2", "G2 keeps its slot");
+        assert_eq!(st.groups[2].name, "", "new unnamed group sits directly below G2");
     }
 
     #[test]
-    fn group_new_on_first_group_creates_at_top() {
+    fn group_new_on_first_group_creates_just_below_it() {
         let mut st = grouped_state();
         st.enter_groups(); // cursor on 0 (G1)
         st.group_new();
-        assert_eq!(st.group_cursor, 0, "cursor lands on the new group");
-        assert!(st.groups[0].name.is_empty(), "new group is at index 0");
-        assert_eq!(st.groups[1].name, "G1", "existing groups shift down");
+        assert_eq!(st.group_cursor, 1, "cursor lands on the new group");
+        assert_eq!(st.groups[0].name, "G1", "the highlighted group stays on top");
+        assert!(st.groups[1].name.is_empty(), "new group is at index 1");
+    }
+
+    #[test]
+    fn naming_a_new_group_offers_its_first_session_but_renaming_does_not() {
+        let mut st = grouped_state();
+        st.enter_groups();
+        st.group_new();
+        for c in "NEW".chars() { st.group_edit_push(c); }
+        st.group_commit_rename();
+        assert_eq!(st.create_end_group(), Some(st.group_cursor), "first-session prompt targets the new group");
+
+        st.create_cancel();
+        st.group_start_rename();
+        st.group_edit_push('2');
+        st.group_commit_rename();
+        assert!(!st.creating(), "renaming an existing group opens nothing");
     }
 
     #[test]
@@ -706,20 +727,20 @@ mod tests {
     fn group_new_leaves_color_positional_and_cycle_pins_explicit() {
         let mut st = grouped_state();
         st.enter_groups();
-        st.group_new(); // now inserts at cursor position (0)
-        assert!(st.groups[0].color.is_empty(), "new group defaults to positional color");
+        st.group_new(); // inserts just below the cursor's group (0)
+        let gi = st.group_cursor;
+        assert!(st.groups[gi].color.is_empty(), "new group defaults to positional color");
 
         st.dirty = false;
-        // Cursor is on the new group (index 0); its positional color is
-        // HEADER_COLORS[0] ("cyan"), so a flip advances to "green".
+        // A flip advances from the positional color to the next one.
         st.group_cycle_color();
-        assert_eq!(st.groups[0].color, "green");
+        assert_eq!(st.groups[gi].color, HEADER_COLORS[gi + 1]);
         assert!(st.dirty, "flipping a color dirties state");
 
         // Cycling wraps around the palette back to the start.
-        st.groups[0].color = HEADER_COLORS[HEADER_COLORS.len() - 1].to_string();
+        st.groups[gi].color = HEADER_COLORS[HEADER_COLORS.len() - 1].to_string();
         st.group_cycle_color();
-        assert_eq!(st.groups[0].color, HEADER_COLORS[0]);
+        assert_eq!(st.groups[gi].color, HEADER_COLORS[0]);
     }
 
     #[test]
