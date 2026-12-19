@@ -16,10 +16,10 @@ const COMMAND_SHORTCUTS: &[(&str, &str)] = &[
     ("/", "search"),
     ("a", "agent view"),
     ("g", "switch to group mode"),
-    ("n", "new session"),
-    ("b", "break window out into a new session"),
+    ("n", "new session (on a window: new window)"),
+    ("b", "break out into a new session (window) / group (session)"),
     ("m", "move window to a session / session to a group"),
-    ("⇧N", "new group"),
+    ("⇧N", "new group (on a window: new session)"),
     (",", "settings"),
     ("z", "expand/collapse all"),
     ("f", "toggle focus mode (hide dormant)"),
@@ -36,8 +36,7 @@ const COMMAND_SHORTCUTS: &[(&str, &str)] = &[
 const ALTITUDE_SHORTCUTS: &[(&str, &str)] = &[
     ("j/k, ↑/↓", "move cursor"),
     ("⇧J/⇧K", "reorder group"),
-    ("n", "new session in group"),
-    ("⇧N", "new group"),
+    ("n", "new group"),
     ("r", "rename group"),
     ("c", "cycle color"),
     ("x", "delete group (press twice)"),
@@ -206,14 +205,12 @@ mod tests {
     }
 
     #[test]
-    fn altitude_mode_help_contains_new_session_in_group_key() {
+    fn altitude_mode_help_describes_n_as_new_group_and_drops_shift_n() {
         let mut state = PickerState::build(vec![], &Config::default());
         state.mode = Mode::Groups;
         let rendered = render_help_to_string(&state);
-        assert!(
-            rendered.contains("new session in group"),
-            "Group altitude help should describe n as 'new session in group'"
-        );
+        assert!(rendered.contains("new group"), "Group altitude help should describe n as 'new group'");
+        assert!(!rendered.contains("⇧N"), "nothing sits above a group, so ⇧N is unmapped there");
     }
 
     #[test]

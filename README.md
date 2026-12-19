@@ -84,10 +84,10 @@ bind C new-session \; command-prompt -I "" "rename-session '%%'" \; command-prom
 | `x` | Kill the selected session or window (press again to confirm) |
 | `a` | Open the agent view: every CLI agent pane grouped by state; `1`-`9` or `↵` jumps to its pane, `s` flips newest/oldest first, `g` cycles states/attention/flat layouts, `d` parks the selected agent (hidden by focus mode), `p` pins the selected agent to the top, `w` hides or shows working agents, `r` reloads agent state, `f`/`⇧F` and `/` work as in the tree, `a` returns |
 | `g` | Raise the cursor to group altitude |
-| `n` | Create a new session and switch to it |
-| `b` | Break the selected window out into a new session (placed above its old one) and switch to it |
+| `n` | Create a new session and switch to it; on a window row, create a new window below it instead |
+| `b` | Break the selected window out into a new session (placed below its old one) and switch to it; on a session, break it out into a new group placed below its old one |
 | `m` | Move the selected window to another session: pick it with `j`/`k` and `Enter`, press its session number, or `/` to search. The window lands at the end of that session, ready to nudge with `⇧J`/`⇧K`. On a session row, `m` files the session into the group you pick with `j`/`k` and `Enter`. |
-| `⇧N` | Create a new empty group above the selected session's group |
+| `⇧N` | Create one level up from `n`: a new empty group below the selected session's group, or a new session when the cursor is on a window |
 | `,` | Open settings |
 | `d` | Toggle dormant (dim) on the selected session, or the selected window if the cursor is on one |
 | `Ctrl-d` | Undormant the selected session and all of its windows |
@@ -117,8 +117,7 @@ Press `g` to raise the cursor to group altitude: the cursor moves up onto group 
 | `j` / `k` | Navigate between group headers, wrapping between the first and last group (also `↓` / `↑`) |
 | `⇧J` / `⇧K` | Reorder the selected group down / up (also `⇧↓` / `⇧↑`) |
 | `r` | Rename the selected group |
-| `n` | Create a new session in the selected group and switch to it |
-| `⇧N` | Create a new group above the selected one and name it |
+| `n` | Create a new group below the selected one, name it, then optionally name its first session |
 | `c` | Cycle the selected group's header color |
 | `x` | Delete the selected group (press again to confirm; its sessions fall back to the inbox group) |
 | `↵` | Descend into the selected group, landing on its first session |
@@ -130,9 +129,9 @@ As you create groups, they'll be assigned a color from your terminal theme (cyan
 
 The inbox can be renamed and recolored like any other group, but it always stays last and can't be reordered or deleted.
 
-You don't have to raise to group altitude just to add a group: at session altitude, `⇧N` names a new empty group and drops it in above whichever session the cursor is on, without leaving the session list or touching that session's membership.
+You don't have to raise to group altitude just to add a group: at session altitude, `⇧N` names a new group and drops it in below the group of whichever session the cursor is on, without leaving the session list. Either way, once the group is named you're offered its first session; press `Esc` to leave the group empty. To start a group with an existing session instead, press `b` on that session.
 
-Press `n` at session altitude to create a brand new tmux session, or `n` at group altitude to create one directly inside the selected group. Either way you're prompted first for a session name, then optionally for a window name (leave it blank and press `↵` to skip and let tmux name it), and rolomux switches you straight to the new session once it's created.
+`n` creates at the cursor's altitude and `⇧N` one level up. On a session, `n` creates a brand new tmux session: you're prompted first for a session name, then optionally for a window name (leave it blank and press `↵` to skip and let tmux name it), and rolomux switches you straight to the new session once it's created. On a window, `n` prompts for just a window name and switches you to the new window, placed below the highlighted one. New sessions and groups likewise land just below the highlighted session or group.
 
 ### Search
 

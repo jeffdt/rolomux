@@ -63,6 +63,9 @@ pub trait Tmux {
     /// Creates a detached session; `window` names its first window when provided.
     /// Returns Err on non-zero tmux exit.
     fn new_session(&self, name: &str, window: Option<&str>) -> io::Result<()>;
+    /// Create a window in `session` right after window `below`, made the
+    /// session's current window so switching to the session lands on it.
+    fn new_window(&self, session: &str, below: u32, name: Option<&str>) -> io::Result<()>;
     /// Creates a detached session named `name` whose only window is the
     /// existing `src_session:src_index` window, moved rather than copied (it
     /// keeps its tmux window id). Returns Err, leaving no new session behind,
@@ -262,6 +265,21 @@ impl Tmux for RealTmux {
             Ok(())
         } else {
             Err(io::Error::other("tmux new-session failed"))
+        }
+    }
+
+    fn new_window(&self, session: &str, below: u32, name: Option<&str>) -> io::Result<()> {
+        let target = format!("{session}:{below}");
+        let mut args = vec!["new-window", "-a", "-t", &target];
+        if let Some(n) = name {
+            args.push("-n");
+            args.push(n);
+        }
+        let out = self.command().args(&args).output()?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("tmux new-window failed"))
         }
     }
 
@@ -761,6 +779,10 @@ impl Tmux for FakeTmux {
         } else {
             Ok(())
         }
+    }
+    fn new_window(&self, session: &str, below: u32, name: Option<&str>) -> std::io::Result<()> {
+        self.calls.borrow_mut().push(format!("new-window:{session}:{below}:{name:?}"));
+        Ok(())
     }
     fn break_out_window(&self, src_session: &str, src_index: u32, name: &str) -> std::io::Result<()> {
         self.calls.borrow_mut().push(format!("break-out:{src_session}:{src_index}:{name}"));

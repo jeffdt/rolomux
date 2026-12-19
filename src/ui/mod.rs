@@ -64,6 +64,10 @@ const CREATE_SESSION_FOOTER_HINT: &str = "Enter next \u{b7} Esc cancel";
 /// stage.
 const CREATE_WINDOW_FOOTER_HINT: &str = "Enter skip/create \u{b7} Esc back";
 
+/// Footer hint while naming a new window for an existing session (`n` on a
+/// window row): one stage, so Esc cancels rather than stepping back.
+const CREATE_NEW_WINDOW_FOOTER_HINT: &str = "Enter create \u{b7} Esc cancel";
+
 /// The running binary's version, as `git describe --tags --dirty` saw it at
 /// build time (e.g. `v0.27.0` on a clean tagged release, `v0.27.0-3-gabc1234`
 /// on a local dev build, `-dirty` appended if the tree had uncommitted
@@ -296,28 +300,29 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
     } else {
         None
     };
-    // Two signals for the in-flight session-create phantom row, derived
-    // purely from `state.mode` plus existing public accessors -- no key can
-    // move the cursor while `state.creating()` is true, so these stay in
-    // sync with whatever `start_create_here`/`start_create_in_group` picked.
-    // `create_above_session` (Picker-mode `AboveSelected`) wins when set;
-    // otherwise `create_end_target_group` (group-mode `EndOfGroup`, or the
-    // empty-picker fallback to the inbox) places the phantom at the end of
-    // that group's block, including an empty group's own header slot.
-    let create_above_session = if state.creating() && state.mode != Mode::Groups {
+    // Where the in-flight create phantom row goes, derived from existing
+    // public accessors -- no key can move the cursor while
+    // `state.creating()` is true, so these stay in sync with whatever the
+    // prompt picked. Each phantom lands below its anchor's whole block: a
+    // new window right below `create_window_target`, a new session below
+    // the cursor's session and its expanded windows (or, for a new group's
+    // first session and the empty-picker fallback, at the end of that
+    // group's block), and a `⇧N`/`b` group below the last row of the cursor
+    // session's group.
+    let create_window_target = state.create_window_target();
+    let creating_session = state.creating() && create_window_target.is_none();
+    let create_end_target_group = state.create_end_group();
+    let create_anchor_session = if creating_session && create_end_target_group.is_none() {
         state.cursor_session_name()
     } else {
         None
     };
-    let create_end_target_group = if !state.creating() {
-        None
-    } else if state.mode == Mode::Groups {
-        Some(state.group_cursor())
-    } else if create_above_session.is_none() {
-        state.inbox_index()
-    } else {
-        None
-    };
+    let group_break_out = state.group_break_out_session();
+    let row_session = |r: &Row| match r { Row::Session(si) | Row::Window(si, _) => *si };
+    let create_after_row = create_anchor_session
+        .as_deref()
+        .and_then(|name| rows.iter().rposition(|r| ordered[row_session(r)].name == name));
+    let quick_create_after_row = quick_create_target.and_then(|gi| rows.iter().rposition(|r| group_ids[row_session(r)] == gi));
     let create_buf = state.create_buffer().unwrap_or("");
     let create_prefix = state.create_committed_session();
     let create_placeholder = match state.create_stage() {
@@ -355,22 +360,6 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     if show_create_group_hint && state.groups[section].inbox {
                         push_create_group_hint(&mut items);
                     }
-                    if quick_create_target == Some(section) {
-                        push_quick_create_phantom_row(
-                            &mut items,
-                            state.quick_create_buffer().unwrap_or(""),
-                            color_from_name(&state.border_color),
-                            blink_visible,
-                            caret,
-                        );
-                        // The anchor session below keeps the cursor (so its
-                        // own row still renders with selected styling), but
-                        // the selection *bar* moves to this phantom row --
-                        // matching the create-session/create-group prompts,
-                        // where the input row is always the one that's
-                        // highlighted, not a session sitting nearby.
-                        selected_line = Some(items.len() - 1);
-                    }
                     push_group_header(&mut items, state, section, list_area.width, color);
                     note_highlighted_header(&mut selected_line, &items, state, section);
                     current_gutter_color = color;
@@ -393,16 +382,14 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     None
                 };
                 let rename_buf = if selected && state.renaming() { state.rename_edit_buffer() } else { None };
-                if create_above_session.as_deref() == Some(sess.name.as_str()) {
-                    push_create_phantom_row(&mut items, create_prefix, create_buf, current_gutter_color, wide_numbering, raised, selected, create_placeholder, blink_visible, caret, break_out_window.as_ref());
-                }
+                let leaving = group_break_out.as_deref() == Some(sess.name.as_str());
                 items.push(recede(session_item(
                     sess,
                     state.is_expanded(&sess.name),
                     selected,
                     number,
                     meta,
-                    dormant,
+                    dormant || leaving,
                     current_gutter_color,
                     None,
                     Some(current_gutter_color),
@@ -423,8 +410,10 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                 if selected && !state.quick_creating() {
                     selected_line = Some(items.len());
                 }
+                let new_window_below = create_window_target == Some((sess.name.as_str(), sess.windows[*wi].index));
                 // Focus mode can hide trailing dormant windows, so last means last shown.
-                let last = !matches!(rows.get(ri + 1), Some(Row::Window(..)));
+                let last_shown = !matches!(rows.get(ri + 1), Some(Row::Window(..)));
+                let last = last_shown && !new_window_below;
                 let rename_buf = if selected && state.renaming() { state.rename_edit_buffer() } else { None };
                 let window_dormant = state.is_window_dormant(&sess.name, sess.windows[*wi].index);
                 let leaving = break_out.is_some_and(|src| src.session == sess.name && src.index == sess.windows[*wi].index);
@@ -444,6 +433,38 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     &window_agent_states(state, sess, &sess.windows[*wi]),
                     meta.width,
                     state.moving_window().is_some_and(|m| m.session == sess.name && m.index == sess.windows[*wi].index),
+                ), raised));
+                if new_window_below {
+                    selected_line = Some(items.len());
+                    let connector = window_connector(last_shown, wide_numbering);
+                    items.push(recede(new_window_phantom_item(connector, create_buf, current_gutter_color, blink_visible, caret), raised));
+                }
+            }
+        }
+        // The anchor keeps the cursor (so its own row still renders with
+        // selected styling), but the selection *bar* moves to the phantom
+        // row: the input row is always the highlighted one.
+        if Some(ri) == create_after_row {
+            selected_line = Some(items.len());
+            push_create_phantom_row(&mut items, create_prefix, create_buf, current_gutter_color, wide_numbering, raised, true, create_placeholder, blink_visible, caret, break_out_window.as_ref());
+        }
+        if Some(ri) == quick_create_after_row {
+            push_quick_create_phantom_row(
+                &mut items,
+                state.quick_create_buffer().unwrap_or(""),
+                color_from_name(&state.border_color),
+                blink_visible,
+                caret,
+            );
+            selected_line = Some(items.len() - 1);
+            // A `b` break-out previews its outcome: the session it carries
+            // sits under the new group's name, as the window does under a
+            // window break-out's new session.
+            if let Some(sess) = group_break_out.as_deref().and_then(|name| ordered.iter().find(|s| s.name == name)) {
+                let color = color_from_name(&state.border_color);
+                items.push(recede(session_item(
+                    sess, false, false, None, meta, false, color, None, Some(color), state.session_metric,
+                    None, None, false, false, None, wide_numbering, caret, &[],
                 ), raised));
             }
         }
@@ -823,7 +844,7 @@ fn push_empty_group_header_unless_focused(
     width: u16,
     raised: bool,
 ) -> bool {
-    if state.focus_mode() && !raised {
+    if state.focus_mode() && !raised && state.create_end_group() != Some(gi) {
         return false;
     }
     push_empty_group_header(items, state, gi, width);
@@ -993,6 +1014,12 @@ fn footer_rule(width: u16, state: &PickerState) -> String {
 fn command_footer_hint(state: &PickerState) -> String {
     if let Some(src) = state.break_out_source() {
         return format!("Enter move '{}' here \u{b7} Esc cancel", src.window_name);
+    }
+    if let Some(name) = state.group_break_out_session() {
+        return format!("Enter move '{name}' here \u{b7} Esc cancel");
+    }
+    if state.create_window_target().is_some() {
+        return CREATE_NEW_WINDOW_FOOTER_HINT.to_string();
     }
     if state.creating() {
         return match state.create_stage() {
@@ -1286,6 +1313,43 @@ fn session_item(
     ListItem::new(Line::from(spans))
 }
 
+/// A window row's tree connector. 4 leading spaces (not 2): the glyph must
+/// land under the parent session's expand glyph (issue #76), which itself
+/// shifted right by 2 columns when the attached-session dot slot was added
+/// (issue #134). One more (5) when `wide_numbering` is set: the session row
+/// gained a render-wide extra spacer column there too (see `session_item`).
+fn window_connector(last: bool, wide_numbering: bool) -> &'static str {
+    match (last, wide_numbering) {
+        (false, false) => "    ├─",
+        (true, false) => "    └─",
+        (false, true) => "     ├─",
+        (true, true) => "     └─",
+    }
+}
+
+/// The live new-window phantom row: shaped like a window row, showing the
+/// typed name with a caret, or a blinking dim "window name" placeholder
+/// while empty (as the session-create phantom does). Always carries the
+/// selection bar, hence `dormant_session(true)` for the placeholder.
+fn new_window_phantom_item(connector: &'static str, buf: &str, gutter: Color, blink_visible: bool, caret: Option<&'static str>) -> ListItem<'static> {
+    let mut spans = vec![
+        Span::styled("│", Style::default().fg(gutter)),
+        Span::styled(connector, secondary(true)),
+        Span::raw("  "),
+    ];
+    if buf.is_empty() {
+        if blink_visible {
+            spans.push(Span::styled("window name", dormant_session(true)));
+        }
+    } else {
+        spans.push(Span::styled(buf.to_string(), Style::default().add_modifier(Modifier::BOLD)));
+        if let Some(c) = caret {
+            spans.push(Span::raw(c));
+        }
+    }
+    ListItem::new(Line::from(spans))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn window_item(
     win: &Window,
@@ -1303,18 +1367,7 @@ fn window_item(
     row_width: usize,
     moving: bool,
 ) -> ListItem<'static> {
-    // 4 leading spaces (not 2): the connector's tree glyph must land under the
-    // parent session's expand glyph (issue #76), which itself shifted right by
-    // 2 columns when the attached-session dot slot was added (issue #134). One
-    // more (5) when `wide_numbering` is set: the session row itself gained a
-    // render-wide extra spacer column there too (see `session_item`), so the
-    // glyph shifted one column further right in that render.
-    let connector = match (last, wide_numbering) {
-        (false, false) => "    ├─",
-        (true, false) => "    └─",
-        (false, true) => "     ├─",
-        (true, true) => "     └─",
-    };
+    let connector = window_connector(last, wide_numbering);
     let dot = if win.active { "●" } else { " " };
     let dot_style = if dormant { dormant_session(selected) } else { Style::default().fg(dot_color) };
     let base_name_style = if dormant { dormant_session(selected) } else { Style::default() };
@@ -2612,7 +2665,7 @@ mod tests {
     }
 
     #[test]
-    fn draw_picker_shows_phantom_group_row_above_target_group_header() {
+    fn draw_picker_shows_phantom_group_row_below_target_groups_block() {
         let mut st = grouped_state(); // G1=[a], G2=[b], INBOX=[c]
         st.focus_session("b");
         st.start_quick_create();
@@ -2620,16 +2673,46 @@ mod tests {
 
         let text = render_to_string(&st);
         let lines: Vec<&str> = text.lines().collect();
-        let g1_pos = lines.iter().position(|l| l.contains("G1")).expect("G1 header present");
+        let b_pos = lines.iter().position(|l| l.contains("▸ b")).expect("b row present");
         let phantom_pos = lines.iter().position(|l| l.contains("NEW") && l.contains('▏')).expect("phantom row visible");
-        let g2_pos = lines.iter().position(|l| l.contains("G2")).expect("G2 header present");
-        assert!(g1_pos < phantom_pos, "phantom row sits below G1's block");
-        assert!(phantom_pos < g2_pos, "phantom row sits directly above G2's header");
+        let inbox_pos = lines.iter().position(|l| l.contains("INBOX")).expect("INBOX header present");
+        assert!(b_pos < phantom_pos, "phantom row sits below G2's block");
+        assert!(phantom_pos < inbox_pos, "phantom row sits above the next group's header");
 
         st.cancel_quick_create();
         let text_after_cancel = render_to_string(&st);
         assert!(!text_after_cancel.contains('▏'), "phantom row gone after cancel");
         assert!(text_after_cancel.contains("G2"), "G2 header still renders normally after cancel");
+    }
+
+    #[test]
+    fn draw_group_break_out_previews_the_session_under_the_new_group() {
+        let mut st = grouped_state(); // G1=[a], G2=[b], INBOX=[c]
+        st.focus_session("a");
+        st.start_break_out();
+        for c in "solo".chars() { st.quick_create_push(c); }
+
+        let text = render_to_string(&st);
+        let lines: Vec<&str> = text.lines().collect();
+        let phantom = lines.iter().position(|l| l.contains("SOLO") && l.contains('▏')).expect("phantom group row");
+        assert!(lines[phantom + 1].contains("▸ a"), "a previews under its new group:\n{text}");
+        assert!(lines.iter().position(|l| l.contains("G2")).unwrap() > phantom + 1, "lands above G2:\n{text}");
+        assert!(text.contains("Enter move 'a' here"), "footer names the action:\n{text}");
+    }
+
+    #[test]
+    fn draw_first_session_prompt_sits_under_the_new_groups_header() {
+        let mut st = grouped_state();
+        st.focus_session("b");
+        st.start_quick_create();
+        for c in "new".chars() { st.quick_create_push(c); }
+        st.commit_quick_create();
+
+        let text = render_to_string(&st);
+        let lines: Vec<&str> = text.lines().collect();
+        let header = lines.iter().position(|l| l.contains("NEW")).expect("new group header");
+        let phantom = lines.iter().position(|l| l.contains("session name")).expect("first-session prompt");
+        assert_eq!(phantom, header + 1, "prompt fills the new group's only slot:\n{text}");
     }
 
     #[test]
@@ -2654,7 +2737,7 @@ mod tests {
     }
 
     #[test]
-    fn draw_picker_shows_create_phantom_row_above_selected_session() {
+    fn draw_picker_shows_create_phantom_row_below_selected_session() {
         let sessions = vec![
             Session { id: String::new(), name: "alpha".into(), activity: 1, created: 1, attached: false, windows: vec![] },
             Session { id: String::new(), name: "bravo".into(), activity: 1, created: 2, attached: false, windows: vec![] },
@@ -2677,7 +2760,7 @@ mod tests {
         let phantom_pos = lines.iter().position(|l| l.contains("charlie") && l.contains('▏')).expect("phantom row visible");
         let bravo_pos = lines.iter().position(|l| l.contains("bravo")).expect("bravo row present");
         assert!(g2_pos < phantom_pos, "phantom sits within G2's block, below its header");
-        assert_eq!(bravo_pos, phantom_pos + 1, "phantom sits directly above the selected session, no gap");
+        assert_eq!(phantom_pos, bravo_pos + 1, "phantom sits directly below the selected session, no gap");
 
         st.create_cancel();
         let text_after_cancel = render_to_string(&st);
@@ -2699,7 +2782,9 @@ mod tests {
         let phantom = lines.iter().position(|l| l.contains("session name")).expect("phantom row visible");
         assert!(lines[phantom].contains('▾'), "phantom renders expanded:\n{text}");
         assert!(lines[phantom + 1].contains("logs"), "the moving window is nested under the phantom:\n{text}");
-        assert!(lines[phantom + 2].contains("alpha"), "source session sits directly below:\n{text}");
+        let alpha = lines.iter().position(|l| l.contains("alpha")).expect("alpha row");
+        let tests = lines.iter().position(|l| l.contains("tests")).expect("tests row");
+        assert!(alpha < phantom && tests < phantom, "phantom sits below the source session's whole block:\n{text}");
         assert!(text.contains("Enter move 'logs' here"), "footer names the action:\n{text}");
     }
 
@@ -2762,7 +2847,7 @@ mod tests {
     }
 
     #[test]
-    fn draw_picker_create_phantom_row_above_parent_session_when_window_row_focused() {
+    fn draw_picker_create_phantom_row_below_parent_sessions_windows_when_window_row_focused() {
         let sessions = vec![
             Session { id: String::new(), name: "alpha".into(), activity: 1, created: 1, attached: false,
                       windows: vec![Window { id: String::new(), index: 0, name: "w".into(), active: true }] },
@@ -2780,61 +2865,8 @@ mod tests {
         let text = render_to_string(&st);
         let lines: Vec<&str> = text.lines().collect();
         let phantom_pos = lines.iter().position(|l| l.contains("charlie") && l.contains('▏')).expect("phantom row visible");
-        let alpha_pos = lines.iter().position(|l| l.contains("alpha")).expect("alpha row present");
-        assert!(phantom_pos < alpha_pos, "phantom sits above the parent session row, not the window row");
-    }
-
-    #[test]
-    fn draw_picker_shows_create_phantom_row_at_end_of_target_group_in_group_mode() {
-        let sessions = vec![
-            Session { id: String::new(), name: "alpha".into(), activity: 1, created: 1, attached: false, windows: vec![] },
-            Session { id: String::new(), name: "bravo".into(), activity: 1, created: 2, attached: false, windows: vec![] },
-            Session { id: String::new(), name: "charlie".into(), activity: 1, created: 3, attached: false, windows: vec![] },
-        ];
-        let cfg = Config {
-            groups: vec![
-                Group { name: "G1".into(), members: vec!["alpha".into()], ..Default::default() },
-                Group { name: "G2".into(), members: vec!["bravo".into(), "charlie".into()], ..Default::default() },
-            ],
-            ..Default::default()
-        };
-        let mut st = PickerState::build(sessions, &cfg);
-        st.enter_groups();
-        st.group_move_cursor(1); // highlight G2
-        st.start_create_in_group();
-        for c in "delta".chars() { st.create_push(c); }
-
-        let text = render_to_string(&st);
-        let lines: Vec<&str> = text.lines().collect();
-        let charlie_pos = lines.iter().position(|l| l.contains("charlie")).expect("charlie row present");
-        let phantom_pos = lines.iter().position(|l| l.contains("delta") && l.contains('▏')).expect("phantom row visible");
-        assert_eq!(phantom_pos, charlie_pos + 1, "phantom sits directly after G2's last member");
-    }
-
-    #[test]
-    fn draw_picker_shows_create_phantom_row_in_empty_target_group() {
-        let sessions = vec![
-            Session { id: String::new(), name: "alpha".into(), activity: 1, created: 1, attached: false, windows: vec![] },
-        ];
-        let cfg = Config {
-            groups: vec![
-                Group { name: "G1".into(), members: vec!["alpha".into()], ..Default::default() },
-                Group { name: "EMPTY".into(), members: vec![], ..Default::default() },
-            ],
-            ..Default::default()
-        };
-        let mut st = PickerState::build(sessions, &cfg);
-        st.enter_groups();
-        st.group_move_cursor(1); // highlight EMPTY
-        assert_eq!(st.groups[st.group_cursor()].name, "EMPTY");
-        st.start_create_in_group();
-        for c in "seed".chars() { st.create_push(c); }
-
-        let text = render_to_string(&st);
-        let lines: Vec<&str> = text.lines().collect();
-        let empty_pos = lines.iter().position(|l| l.contains("EMPTY")).expect("EMPTY header present");
-        let phantom_pos = lines.iter().position(|l| l.contains("seed") && l.contains('▏')).expect("phantom row visible");
-        assert!(empty_pos < phantom_pos, "phantom sits after the empty group's own header, its only slot");
+        let window_pos = lines.iter().position(|l| l.contains("└─")).expect("alpha's window row present");
+        assert_eq!(phantom_pos, window_pos + 1, "phantom sits below the parent session's last window");
     }
 
     #[test]
@@ -2857,15 +2889,24 @@ mod tests {
     }
 
     #[test]
-    fn draw_picker_footer_shows_create_hint_over_altitude_hint_in_group_mode() {
-        let mut st = grouped_state();
-        st.enter_groups();
-        st.start_create_in_group();
+    fn draw_picker_shows_new_window_phantom_row_below_the_highlighted_window() {
+        let cfg = Config::default();
+        let sessions = vec![session_with_windows("alpha", 1, vec![win_active(0, "editor"), win(1, "logs"), win(2, "tests")])];
+        let mut st = PickerState::build(sessions, &cfg);
+        st.expand_session("alpha");
+        st.focus_window("alpha", 1);
+        st.start_new();
+        let empty = render_to_string(&st);
+        assert!(empty.contains("Enter create"), "one-stage footer hint");
 
+        for c in "build".chars() { st.create_push(c); }
         let text = render_to_string(&st);
-        assert!(text.contains("Enter next"), "create-stage hint wins over the altitude hint while creating in group mode");
-        assert!(!text.contains("Enter open"), "altitude hint suppressed while creating");
-        assert!(text.contains("session name"), "empty session-name buffer shows a 'session name' placeholder");
+        let lines: Vec<&str> = text.lines().collect();
+        let logs = lines.iter().position(|l| l.contains("logs")).expect("logs row");
+        let tests = lines.iter().position(|l| l.contains("tests")).expect("tests row");
+        let phantom = lines.iter().position(|l| l.contains("build") && l.contains('▏')).expect("phantom row");
+        assert_eq!((phantom, tests), (logs + 1, logs + 2), "lands between logs and tests, below the highlighted window");
+        assert!(lines[logs].contains('├') && lines[phantom].contains('├'), "neither is the last window");
     }
 
     #[test]

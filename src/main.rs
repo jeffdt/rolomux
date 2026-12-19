@@ -509,6 +509,10 @@ fn commit_create(
     path: &std::path::Path,
     state: &mut PickerState,
 ) -> Option<Action> {
+    if let model::CreatePlacement::BelowWindow { index } = pending.placement {
+        tmux.new_window(&pending.session_name, index, pending.window_name.as_deref()).ok()?;
+        return Some(Action::SwitchSession(pending.session_name.clone()));
+    }
     match &pending.source {
         Some(src) => tmux.break_out_window(&src.session, src.index, &pending.session_name).ok()?,
         None => tmux.new_session(&pending.session_name, pending.window_name.as_deref()).ok()?,
@@ -705,8 +709,8 @@ fn event_loop(
                             Input::TogglePeek => state.toggle_peek(),
                             Input::OpenHelp => state.open_help(),
                             Input::Rename => state.start_rename(),
-                            Input::QuickCreate => state.start_quick_create(),
-                            Input::NewSession => state.start_create_here(),
+                            Input::NewParent => state.start_new_parent(),
+                            Input::New => state.start_new(),
                             Input::BreakOut => state.start_break_out(),
                             Input::Kill => handle_kill(state, tmux, config, path),
                             Input::Select => return Ok(state.selected_action()),
@@ -817,7 +821,6 @@ fn event_loop(
                             AltitudeInput::MoveUp => state.group_reorder(-1),
                             AltitudeInput::MoveDown => state.group_reorder(1),
                             AltitudeInput::New => state.group_new(),
-                            AltitudeInput::NewSessionInGroup => state.start_create_in_group(),
                             AltitudeInput::Rename => state.group_start_rename(),
                             AltitudeInput::CycleColor => state.group_cycle_color(),
                             AltitudeInput::Delete => {
@@ -1637,7 +1640,7 @@ mod tests {
         let pending = crate::model::PendingCreate {
             session_name: "newsess".into(),
             window_name: Some("editor".into()),
-            placement: crate::model::CreatePlacement::AboveSelected { group: 0, member_index: 0 },
+            placement: crate::model::CreatePlacement::BelowSelected { group: 0, member_index: 0 },
             source: None,
         };
 
@@ -1654,6 +1657,26 @@ mod tests {
     }
 
     #[test]
+    fn commit_new_window_creates_it_after_the_anchor_and_leaves_groups_alone() {
+        let path = std::env::temp_dir().join(format!("rolomux-commit-new-window-{}", std::process::id())).join("config.toml");
+        let mut config = Config::default();
+        let mut state = PickerState::build(vec![sess("alpha")], &config);
+        let pending = crate::model::PendingCreate {
+            session_name: "alpha".into(),
+            window_name: Some("build".into()),
+            placement: crate::model::CreatePlacement::BelowWindow { index: 3 },
+            source: None,
+        };
+        let tmux = FakeTmux::default();
+
+        let action = commit_create(&pending, &tmux, &mut config, &path, &mut state);
+
+        assert_eq!(*tmux.calls.borrow(), vec!["new-window:alpha:3:Some(\"build\")".to_string()]);
+        assert_eq!(action, Some(crate::model::Action::SwitchSession("alpha".to_string())));
+        assert!(std::fs::metadata(&path).is_err(), "no config write for a new window");
+    }
+
+    #[test]
     fn commit_break_out_moves_the_window_instead_of_creating_a_blank_session() {
         let dir = std::env::temp_dir().join(format!("rolomux-commit-break-out-{}", std::process::id()));
         let path = dir.join("config.toml");
@@ -1665,7 +1688,7 @@ mod tests {
         let pending = crate::model::PendingCreate {
             session_name: "split".into(),
             window_name: None,
-            placement: crate::model::CreatePlacement::AboveSelected { group: 0, member_index: 0 },
+            placement: crate::model::CreatePlacement::BelowSelected { group: 0, member_index: 0 },
             source: Some(crate::model::BreakOutSource { session: "alpha".into(), index: 2, window_name: "logs".into() }),
         };
         let tmux = FakeTmux::default();
@@ -1693,7 +1716,7 @@ mod tests {
         let pending = crate::model::PendingCreate {
             session_name: "newsess".into(),
             window_name: None,
-            placement: crate::model::CreatePlacement::AboveSelected { group: 0, member_index: 0 },
+            placement: crate::model::CreatePlacement::BelowSelected { group: 0, member_index: 0 },
             source: None,
         };
 

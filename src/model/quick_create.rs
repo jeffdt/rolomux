@@ -1,8 +1,9 @@
-//! `⇧N` quick-create: naming a brand-new, empty group at session altitude,
-//! positioned directly above the group the cursor's session currently
+//! `⇧N` quick-create: naming a brand-new group at session altitude,
+//! positioned directly below the group the cursor's session currently
 //! belongs to. Holds the in-flight buffer edit (`self.quick_create_edit`)
-//! and, on commit, creates the group without touching any session's
-//! membership -- the cursor's session stays exactly where it was. Mirrors
+//! and, on commit, creates the group empty and offers to name its first
+//! session. `b` on a session reuses the same prompt to break that session
+//! out into the new group instead. Mirrors
 //! `rename.rs`'s buffer-editing shape; unlike a rename, there is no
 //! existing name to seed the buffer with, so `start_quick_create` always
 //! begins it empty.
@@ -20,7 +21,7 @@ impl PickerState {
         self.quick_create_edit.as_deref()
     }
 
-    /// Begin naming a new empty group positioned above whatever row the
+    /// Begin naming a new empty group positioned below the group of whatever row the
     /// cursor is on (a window row acts on its parent session). A no-op if
     /// the cursor addresses no row.
     pub fn start_quick_create(&mut self) {
@@ -53,23 +54,41 @@ impl PickerState {
         if let Some(buf) = self.quick_create_edit.as_mut() { buf.clear(); }
     }
 
+    /// `b` on a session row: begin naming a new group, placed where `⇧N`
+    /// would put one, that the session will move into. A no-op off a
+    /// session row.
+    pub fn start_group_break_out(&mut self) {
+        if matches!(self.visible_rows().get(self.cursor), Some(super::Row::Session(_))) {
+            self.start_quick_create();
+            self.quick_create_carries_session = true;
+        }
+    }
+
+    /// The session an in-flight `b` group break-out will move, if any.
+    pub fn group_break_out_session(&self) -> Option<String> {
+        if self.quick_creating() && self.quick_create_carries_session { self.cursor_session_name() } else { None }
+    }
+
     /// Cancel the in-flight quick-create, discarding the buffer.
     pub fn cancel_quick_create(&mut self) {
         self.quick_create_edit = None;
+        self.quick_create_carries_session = false;
     }
 
     /// Consume the in-flight quick-create buffer and, if it names a real
     /// group (non-empty after trimming), create an empty group named from
-    /// it immediately above the cursor's session's current group, colored
+    /// it immediately below the cursor's session's current group, colored
     /// per the current `new_group_color_policy` (same policy `group_new`
-    /// applies, via the shared `new_group_color` helper). No session's
-    /// membership changes -- the cursor's session stays exactly where it
-    /// was, in its original group. Returns `true` iff a group was created.
+    /// applies, via the shared `new_group_color` helper). A `⇧N` group
+    /// starts empty and opens the session-create prompt for its optional
+    /// first session; a `b` break-out moves the cursor's session into it
+    /// instead. Returns `true` iff a group was created.
     /// A trimmed-empty buffer is a cancel: returns `false`, nothing
     /// created, matching `group_commit_rename`'s empty-name guard (and,
     /// like it, no duplicate-name guard either -- duplicates are allowed).
     pub fn commit_quick_create(&mut self) -> bool {
         let buf = match self.quick_create_edit.take() { Some(b) => b, None => return false };
+        let carries = std::mem::take(&mut self.quick_create_carries_session);
         let name = buf.trim().to_string();
         if name.is_empty() {
             return false;
@@ -77,12 +96,21 @@ impl PickerState {
         let Some(session_name) = self.cursor_session_name() else { return false };
         let Some(old_gi) = self.group_index_of(&session_name) else { return false };
         let color = self.new_group_color();
-        let index = self.insert_group_above(old_gi);
+        let index = self.insert_group_below(old_gi);
         self.groups[index].name = name;
         self.groups[index].color = color;
+        if carries {
+            for g in &mut self.groups {
+                g.members.retain(|m| m != &session_name);
+            }
+            self.groups[index].members = vec![session_name.clone()];
+        }
         super::ensure_inbox_last(&mut self.groups);
         self.focus_session(&session_name);
         self.dirty = true;
+        if !carries {
+            self.start_create_in_group(index);
+        }
         true
     }
 }
@@ -137,11 +165,11 @@ mod tests {
         let cfg = Config::default();
         let mut st = PickerState::build(Vec::new(), &cfg);
         st.start_quick_create();
-        assert!(!st.quick_creating(), "no row under the cursor, nothing to name a group above");
+        assert!(!st.quick_creating(), "no row under the cursor, nothing to name a group below");
     }
 
     #[test]
-    fn commit_creates_empty_group_above_the_cursor_sessions_group() {
+    fn commit_creates_empty_group_below_the_cursor_sessions_group() {
         // grouped_state: G1=[a], G2=[b], INBOX=[c] (synthesized last)
         let mut st = grouped_state();
         st.focus_session("b"); // explicit member of G2
@@ -151,11 +179,11 @@ mod tests {
 
         assert_eq!(
             st.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
-            vec!["G1", "NEW", "G2", "INBOX"],
-            "NEW lands directly above G2, b's group"
+            vec!["G1", "G2", "NEW", "INBOX"],
+            "NEW lands directly below G2, b's group"
         );
-        assert_eq!(st.groups[1].members, Vec::<String>::new(), "NEW starts empty, nothing moved into it");
-        assert_eq!(st.groups[2].members, vec!["b".to_string()], "b stays put in its original group");
+        assert_eq!(st.groups[2].members, Vec::<String>::new(), "NEW starts empty, nothing moved into it");
+        assert_eq!(st.groups[1].members, vec!["b".to_string()], "b stays put in its original group");
         assert!(st.dirty);
         assert_eq!(st.cursor_session_name().as_deref(), Some("b"), "cursor stays on the untouched session");
     }
@@ -171,12 +199,12 @@ mod tests {
 
         assert_eq!(
             st.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
-            vec!["NEW", "G1", "G2", "INBOX"],
-            "NEW lands directly above G1, a's group"
+            vec!["G1", "NEW", "G2", "INBOX"],
+            "NEW lands directly below G1, a's group"
         );
-        assert_eq!(st.groups[0].members, Vec::<String>::new(), "NEW starts empty");
+        assert_eq!(st.groups[1].members, Vec::<String>::new(), "NEW starts empty");
         assert_eq!(
-            st.groups[1].members,
+            st.groups[0].members,
             vec!["a".to_string(), "b".to_string()],
             "both a and its sibling b stay in G1, neither dropped nor moved"
         );
@@ -194,9 +222,9 @@ mod tests {
         for c in "NEW".chars() { st.quick_create_push(c); }
         assert!(st.commit_quick_create());
 
-        assert_eq!(st.groups[1].name, "NEW", "acted on b, the window's parent session");
-        assert_eq!(st.groups[1].members, Vec::<String>::new(), "NEW starts empty");
-        assert_eq!(st.groups[2].members, vec!["b".to_string()], "b stays in its original group");
+        assert_eq!(st.groups[2].name, "NEW", "acted on b, the window's parent session");
+        assert_eq!(st.groups[2].members, Vec::<String>::new(), "NEW starts empty");
+        assert_eq!(st.groups[1].members, vec!["b".to_string()], "b stays in its original group");
     }
 
     #[test]
@@ -234,6 +262,62 @@ mod tests {
             new_group.color, "Magenta",
             "quick-create should honor the Static new-group-color policy, same as group_new"
         );
+    }
+
+    #[test]
+    fn commit_offers_the_new_groups_first_session() {
+        let mut st = grouped_state(); // G1=[a], G2=[b], INBOX=[c]
+        st.focus_session("b");
+        st.start_quick_create();
+        for c in "NEW".chars() { st.quick_create_push(c); }
+        assert!(st.commit_quick_create());
+        assert_eq!(st.create_stage(), Some(crate::model::CreateStage::SessionName));
+        assert_eq!(st.create_end_group(), Some(2), "the session would join NEW");
+        st.create_cancel();
+        assert_eq!(st.groups[2].name, "NEW", "skipping it keeps the empty group");
+    }
+
+    #[test]
+    fn b_on_a_session_breaks_it_out_into_a_new_group_below_its_old_one() {
+        let mut st = state_with_two_groups(); // G1=[a, b], G2=[c]; d, e in the inbox
+        st.focus_session("a");
+        st.start_break_out();
+        assert_eq!(st.group_break_out_session().as_deref(), Some("a"));
+        for c in "SOLO".chars() { st.quick_create_push(c); }
+        assert!(st.commit_quick_create());
+
+        assert_eq!(st.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), vec!["G1", "SOLO", "G2", "INBOX"]);
+        assert_eq!(st.groups[1].members, vec!["a".to_string()]);
+        assert_eq!(st.groups[0].members, vec!["b".to_string()], "a left its old group");
+        assert!(!st.creating(), "it already has its session, so no first-session prompt");
+        assert_eq!(st.cursor_session_name().as_deref(), Some("a"));
+        assert!(st.group_break_out_session().is_none());
+    }
+
+    #[test]
+    fn b_on_an_inbox_session_lands_the_new_group_just_above_the_inbox() {
+        let mut st = grouped_state(); // G1=[a], G2=[b], INBOX=[c] (c is fallback)
+        st.focus_session("c");
+        st.start_break_out();
+        for c in "SOLO".chars() { st.quick_create_push(c); }
+        assert!(st.commit_quick_create());
+        assert_eq!(st.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), vec!["G1", "G2", "SOLO", "INBOX"]);
+        assert_eq!(st.group_index_of("c"), Some(2));
+    }
+
+    #[test]
+    fn cancelled_b_leaves_the_session_and_a_later_shift_n_starts_empty() {
+        let mut st = grouped_state();
+        st.focus_session("b");
+        st.start_break_out();
+        st.cancel_quick_create();
+        assert_eq!(st.group_index_of("b"), Some(1));
+
+        st.start_quick_create();
+        for c in "NEW".chars() { st.quick_create_push(c); }
+        assert!(st.commit_quick_create());
+        assert!(st.groups[2].members.is_empty(), "plain ⇧N never carries the session");
+        assert_eq!(st.group_index_of("b"), Some(1));
     }
 
     #[test]
