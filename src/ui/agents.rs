@@ -1,4 +1,4 @@
-//! Agent-view rendering: every agent pane grouped under a header per state.
+//! Agent-view rendering: every agent pane under the headers of the chosen layout.
 //! Shared helpers and palette constants come from the parent `ui` module.
 
 use super::*;
@@ -21,23 +21,27 @@ enum Section {
     NeedsAttention,
     Stale,
     Dormant,
+    /// A picker group, by index into `PickerState::groups`.
+    Group(usize),
 }
 
 impl Section {
-    fn of(row: &AgentRow, layout: AgentLayout) -> Option<Self> {
-        match layout {
+    fn of(row: &AgentRow, state: &PickerState) -> Option<Self> {
+        match state.agents_layout {
             _ if row.pinned => Some(Self::Pinned),
-            _ if row.dormant => (layout != AgentLayout::Flat).then_some(Self::Dormant),
+            _ if row.dormant => (state.agents_layout != AgentLayout::Flat).then_some(Self::Dormant),
             _ if row.stale => Some(Self::Stale),
             AgentLayout::States => Some(Self::State(row.state)),
             AgentLayout::Attention if matches!(row.state, AgentState::Working | AgentState::Watching) => Some(Self::State(AgentState::Working)),
             AgentLayout::Attention => Some(Self::NeedsAttention),
             AgentLayout::Flat => None,
+            AgentLayout::Groups => state.group_index_of(&row.session).map(Self::Group),
         }
     }
 
-    fn title(self) -> &'static str {
-        match self {
+    fn title(self, state: &PickerState) -> String {
+        let title = match self {
+            Self::Group(i) => return group_label(&state.groups[i], true, &state.inbox_icon),
             Self::Pinned => "PINNED",
             Self::State(AgentState::Waiting) => "BLOCKED",
             Self::State(AgentState::Done) => "DONE",
@@ -46,11 +50,13 @@ impl Section {
             Self::NeedsAttention => "NEEDS ATTENTION",
             Self::Stale => "STALE",
             Self::Dormant => "DORMANT",
-        }
+        };
+        title.to_string()
     }
 
-    fn color(self) -> Color {
+    fn color(self, state: &PickerState) -> Color {
         match self {
+            Self::Group(i) => group_color(&state.groups[i], i, &state.active_palette),
             Self::Pinned => Color::Cyan,
             Self::State(state) => agent_color(state),
             // Neither blocked red nor done yellow, since it holds both.
@@ -62,9 +68,9 @@ impl Section {
 
 /// A section header styled like the tree's group headers: the bold title
 /// flush left, then a rule in the section color running to the edge.
-fn section_header(section: Section, width: usize) -> ListItem<'static> {
-    let title = section.title();
-    let color = section.color();
+fn section_header(section: Section, width: usize, state: &PickerState) -> ListItem<'static> {
+    let title = section.title(state);
+    let color = section.color(state);
     let rule_len = width.saturating_sub(title.chars().count() + 2);
     ListItem::new(Line::from(vec![
         Span::styled(title, Style::default().fg(color).add_modifier(Modifier::BOLD)),
@@ -200,7 +206,8 @@ fn agents_footer_hint(state: &PickerState) -> String {
     let layout = match state.agents_layout {
         AgentLayout::States => "attention",
         AgentLayout::Attention => "flat",
-        AgentLayout::Flat => "states",
+        AgentLayout::Flat => "groups",
+        AgentLayout::Groups => "states",
     };
     let working = if state.agents_hide_working { "show" } else { "hide" };
     let pin = match state.agent_rows().get(state.agent_cursor()) {
@@ -210,7 +217,7 @@ fn agents_footer_hint(state: &PickerState) -> String {
     format!("f {focus} · s {sort} · g {layout} · d park · p {pin} · w {working} · a tree")
 }
 
-/// Draws the agent view: rows under per-state headers (or one flat list), plus the footer.
+/// Draws the agent view: rows under the layout's headers (or one flat list), plus the footer.
 pub(super) fn draw_agents(frame: &mut Frame, state: &PickerState, inner: Rect) {
     draw_agents_with_home(frame, state, inner, std::env::var("HOME").ok().as_deref());
 }
@@ -247,7 +254,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
         let mut current: Option<Section> = None;
         let mut working_start: Option<usize> = None;
         for (i, row) in rows.iter().enumerate() {
-            let section = Section::of(row, state.agents_layout);
+            let section = Section::of(row, state);
             if section.is_none() && current.take().is_some() {
                 items.push(ListItem::new(Line::from("")));
             }
@@ -259,7 +266,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
                     items.push(ListItem::new(Line::from("")));
                 }
                 current = Some(section);
-                items.push(section_header(section, chunks[0].width as usize));
+                items.push(section_header(section, chunks[0].width as usize, state));
             }
             let selected = i == state.agent_cursor();
             if selected {
@@ -421,7 +428,7 @@ mod tests {
 
     #[test]
     fn state_glyph_shows_in_every_layout() {
-        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat, AgentLayout::Groups] {
             let buf = render(&with_layout(layout), None);
             let y = row_with(&buf, "gamma");
             assert!(text_of(&buf)[y as usize].contains("✓ gamma"), "{layout:?}");
@@ -559,7 +566,7 @@ mod tests {
         assert_eq!(buf[(x, y)].fg, DIM);
         st.toggle_focus_mode();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(!text.contains("beta") && text.contains("1 session hidden") && text.contains("f show"));
+        assert!(!text.contains("beta") && text.contains("Focused: 1 session hidden") && text.contains("f show"));
         assert!(!text.contains("blocked"), "a hidden done agent is not called out");
     }
 
@@ -571,11 +578,13 @@ mod tests {
         st.toggle_focus_mode();
         let buf = render(&st, None);
         let y = row_with(&buf, "1 blocked");
-        assert!(text_of(&buf)[y as usize].contains("1 session hidden · 1 blocked ─"));
+        assert!(text_of(&buf)[y as usize].contains("Focused: 1 session hidden · 1 blocked ─"));
         let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "b" && buf[(*x + 1, y)].symbol() == "l").unwrap();
         assert_eq!(buf[(x, y)].fg, Color::Red);
         st.toggle_peek();
-        assert!(!text_of(&render(&st, None)).join("\n").contains("blocked"), "peeking shows the agent, so no callout");
+        let peeked = text_of(&render(&st, None)).join("\n");
+        assert!(!peeked.contains("blocked"), "peeking shows the agent, so no callout");
+        assert!(!peeked.contains("Focused"));
     }
 
     #[test]
@@ -588,7 +597,7 @@ mod tests {
         st.collapse_session("alpha");
         st.toggle_focus_mode();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(text.contains("─ 1 blocked ─") && !text.contains("0 sessions"));
+        assert!(text.contains("─ Focused: 1 blocked ─") && !text.contains("0 sessions"));
     }
 
     #[test]
@@ -603,7 +612,7 @@ mod tests {
         st.agents_layout = AgentLayout::Flat;
         st.toggle_agent_hide_working();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(text.contains("s new · g states · d park · p pin · w show"));
+        assert!(text.contains("s new · g groups · d park · p pin · w show"));
     }
 
     #[test]
@@ -664,12 +673,15 @@ mod tests {
 
     #[test]
     fn dormant_section_header_after_live_sections() {
-        for layout in [AgentLayout::States, AgentLayout::Attention] {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Groups] {
             let mut st = with_layout(layout);
+            while st.agent_rows()[st.agent_cursor()].pane_id != "%2" {
+                st.agent_move(1);
+            }
             park_selected(&mut st);
             let buf = render(&st, None);
             let dormant = row_with(&buf, "DORMANT");
-            assert!(dormant > row_with(&buf, "WORKING"), "{layout:?}");
+            assert!(dormant > row_with(&buf, "alpha"), "{layout:?}");
             let x = (0..buf.area.width).find(|x| buf[(*x, dormant)].symbol() == "D").unwrap();
             assert_eq!(buf[(x, dormant)].fg, Color::DarkGray);
         }
@@ -677,7 +689,7 @@ mod tests {
 
     #[test]
     fn pinned_section_renders_first_with_number_one() {
-        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat, AgentLayout::Groups] {
             let mut st = with_layout(layout);
             while st.agent_rows()[st.agent_cursor()].pane_id != "%1" {
                 st.agent_move(1);
@@ -758,7 +770,7 @@ mod tests {
     #[test]
     fn stale_section_header_appears_in_every_layout() {
         let _clock = crate::ui::tests::freeze_clock(10_000);
-        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat, AgentLayout::Groups] {
             let buf = render(&with_stale(layout), None);
             assert!(row_with(&buf, "STALE") > row_with(&buf, "alpha"), "{layout:?}");
         }
@@ -852,7 +864,7 @@ mod tests {
 
     #[test]
     fn footer_fits_card_width() {
-        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat, AgentLayout::Groups] {
             let mut st = with_layout(layout);
             st.toggle_agent_sort();
             st.toggle_agent_hide_working();
@@ -863,7 +875,7 @@ mod tests {
 
     #[test]
     fn footer_names_next_layout() {
-        for (layout, label) in [(AgentLayout::States, "g attention"), (AgentLayout::Attention, "g flat"), (AgentLayout::Flat, "g states")] {
+        for (layout, label) in [(AgentLayout::States, "g attention"), (AgentLayout::Attention, "g flat"), (AgentLayout::Flat, "g groups"), (AgentLayout::Groups, "g states")] {
             let hint = agents_footer_hint(&with_layout(layout));
             assert!(hint.contains(label) && hint.contains("d park"), "{hint}");
         }
@@ -875,6 +887,49 @@ mod tests {
         st.agents_layout = AgentLayout::Flat;
         let text = text_of(&render(&st, None)).join("\n");
         assert!(!text.contains("BLOCKED") && !text.contains("WORKING") && text.contains("1 "));
+    }
+
+    /// `mixed` in the groups layout, with `groups` as its picker groups.
+    fn grouped(groups: Vec<Group>) -> PickerState {
+        let mut st = with_layout(AgentLayout::Groups);
+        st.groups = groups;
+        st
+    }
+
+    fn group(name: &str, members: &[&str], color: &str) -> Group {
+        Group { name: name.into(), members: members.iter().map(|m| m.to_string()).collect(), color: color.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn groups_layout_shows_group_headers_in_their_colors() {
+        let st = grouped(vec![
+            group("first", &["gamma"], "red"),
+            group("empty", &[], ""),
+            group("second", &["beta"], ""),
+            Group { inbox: true, ..group("rest", &[], "") },
+        ]);
+        let buf = render(&st, None);
+        let text = text_of(&buf).join("\n");
+        for absent in ["EMPTY", "BLOCKED", "DONE", "WORKING"] {
+            assert!(!text.contains(absent), "{absent}");
+        }
+        let inbox = format!("{} REST ─", st.inbox_icon);
+        let rows = ["FIRST", "gamma", "SECOND", "beta", &inbox, "alpha"].map(|n| row_with(&buf, n));
+        assert!(rows[0] < 5 && rows.windows(2).all(|w| w[0] < w[1]), "{rows:?}");
+        for (needle, index) in [("FIRST", 0), ("SECOND", 2), ("REST", 3)] {
+            let y = row_with(&buf, needle);
+            let x = text_of(&buf)[y as usize].chars().position(|c| c == needle.chars().next().unwrap()).unwrap() as u16;
+            assert_eq!(buf[(x, y)].fg, group_color(&st.groups[index], index, &st.active_palette), "{needle}");
+            assert!(buf[(x, y)].modifier.contains(Modifier::BOLD));
+        }
+        assert_eq!(group_color(&st.groups[0], 0, &st.active_palette), Color::Red);
+    }
+
+    #[test]
+    fn same_named_groups_stay_separate_sections() {
+        let st = grouped(vec![group("twin", &["alpha"], ""), group("twin", &["beta"], ""), Group { inbox: true, ..group("rest", &[], "") }]);
+        let text = text_of(&render(&st, None)).join("\n");
+        assert_eq!(text.matches("TWIN").count(), 2);
     }
 
     fn noted(id: &str, state: AgentState, path: &str, background: u32, note: &str) -> AgentPane {

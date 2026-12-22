@@ -1,5 +1,5 @@
-//! Agent view: every agent pane across all sessions, grouped by state
-//! (Waiting, Done, Working) rather than by session. Reads the same
+//! Agent view: every agent pane across all sessions, sectioned by the chosen
+//! layout (state, urgency, picker group, or none). Reads the same
 //! `window_agents` data the tree badges use; the cursor is independent of
 //! the tree cursor so leaving the view returns to the exact tree row.
 
@@ -55,9 +55,10 @@ impl PickerState {
         let sign = if self.agents_oldest_first { 1 } else { -1 };
         let layout = self.agents_layout;
         let section = |r: &AgentRow| match layout {
-            AgentLayout::States => Some(r.state as u8),
-            AgentLayout::Attention => Some(matches!(r.state, AgentState::Working | AgentState::Watching) as u8),
+            AgentLayout::States => Some(r.state as usize),
+            AgentLayout::Attention => Some(matches!(r.state, AgentState::Working | AgentState::Watching) as usize),
             AgentLayout::Flat => None,
+            AgentLayout::Groups => self.group_index_of(&r.session),
         };
         let tier = |r: &AgentRow| if r.pinned { 0 } else if r.dormant { 3 } else { 1 + r.stale as u8 };
         let pin_position = |r: &AgentRow| self.pinned_panes.iter().position(|id| *id == r.pane_id);
@@ -122,12 +123,13 @@ impl PickerState {
         self.dirty = true;
     }
 
-    /// Cycles through the layouts, keeping the selected agent selected.
+    /// Cycles states, attention, flat, then groups, keeping the selected agent selected.
     pub fn toggle_agent_layout(&mut self) {
         self.keep_agent_selected(|st| st.agents_layout = match st.agents_layout {
             AgentLayout::States => AgentLayout::Attention,
             AgentLayout::Attention => AgentLayout::Flat,
-            AgentLayout::Flat => AgentLayout::States,
+            AgentLayout::Flat => AgentLayout::Groups,
+            AgentLayout::Groups => AgentLayout::States,
         });
         self.dirty = true;
     }
@@ -531,7 +533,7 @@ mod tests {
     #[test]
     fn dormant_rows_sort_last_in_every_layout() {
         let at = |id, state, since| AgentPane { since, ..pane(id, state) };
-        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat] {
+        for layout in [AgentLayout::States, AgentLayout::Attention, AgentLayout::Flat, AgentLayout::Groups] {
             let mut st = two_sessions(vec![at("%1", AgentState::Waiting, 900), at("%2", AgentState::Working, 100)], vec![]);
             st.agents_layout = layout;
             st.dormant_panes.insert("%1".into(), 0);
@@ -644,10 +646,33 @@ mod tests {
     }
 
     #[test]
-    fn toggling_the_layout_cycles_states_attention_flat() {
+    fn toggling_the_layout_cycles_states_attention_flat_groups() {
         let mut st = mixed();
-        let seen: Vec<_> = (0..3).map(|_| { st.toggle_agent_layout(); st.agents_layout }).collect();
-        assert_eq!(seen, [AgentLayout::Attention, AgentLayout::Flat, AgentLayout::States]);
+        let seen: Vec<_> = (0..4).map(|_| { st.toggle_agent_layout(); st.agents_layout }).collect();
+        assert_eq!(seen, [AgentLayout::Attention, AgentLayout::Flat, AgentLayout::Groups, AgentLayout::States]);
+    }
+
+    #[test]
+    fn groups_layout_sorts_by_group_order_then_time() {
+        let sessions = ["a", "b", "c"].iter().enumerate().map(|(i, name)| {
+            let mut sess = s(name, 1, i as i64);
+            sess.windows = vec![crate::model::Window { id: format!("@{name}"), index: 0, name: "w".into(), active: false }];
+            sess
+        }).collect();
+        let group = |name: &str, member: &str| Group { name: name.into(), members: vec![member.into()], ..Default::default() };
+        let cfg = Config {
+            groups: vec![group("G1", "b"), group("G2", "a"), Group { name: "IN".into(), inbox: true, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut st = PickerState::build(sessions, &cfg);
+        let at = |id, state, since| AgentPane { since, ..pane(id, state) };
+        st.set_agents([
+            ("@a".to_string(), vec![at("%a1", AgentState::Waiting, 500), at("%a2", AgentState::Working, 800)]),
+            ("@b".to_string(), vec![at("%b1", AgentState::Working, 100), at("%b2", AgentState::Done, 50), at("%b3", AgentState::Waiting, 70)]),
+            ("@c".to_string(), vec![at("%c1", AgentState::Waiting, 900)]),
+        ].into_iter().collect());
+        st.agents_layout = AgentLayout::Groups;
+        assert_eq!(row_ids(&st), ["%b1", "%b3", "%b2", "%a2", "%a1", "%c1"]);
     }
 
     #[test]
