@@ -122,8 +122,10 @@ fn main() -> io::Result<()> {
     state.set_agents(gathered.agents);
     state.current_session = gathered.current.clone();
     state.refocus_current(gathered.current.as_deref());
-    if let Some(mode) = launch_mode {
-        state.mode = mode;
+    match launch_mode {
+        Some(Mode::Agents) => state.enter_agents(),
+        Some(mode) => state.mode = mode,
+        None => {}
     }
     if live.is_empty() {
         debug::log(|| "exit: no live sessions -> returning immediately".into());

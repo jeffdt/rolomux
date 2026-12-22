@@ -11,6 +11,55 @@ fn strip_fences(note: &str) -> String {
     out
 }
 
+/// Byte length of a link destination, up to its closing `)`; `None` when
+/// whitespace or the end of `text` comes first, as in a link cut short.
+fn destination_len(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            c if c.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Byte index of the `[` that opens a label ending where `text` ends.
+fn label_start(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in text.char_indices().rev() {
+        match c {
+            ']' => depth += 1,
+            '[' if depth == 0 => return Some(i),
+            '[' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Replaces each markdown `[label](destination)` with its label.
+fn strip_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(mid) = rest.find("](") {
+        let (before, after) = (&rest[..mid], &rest[mid + 2..]);
+        if let (Some(open), Some(len)) = (label_start(before), destination_len(after)) {
+            out.push_str(&before[..open]);
+            out.push_str(&before[open + 1..]);
+            rest = &after[len + 1..];
+        } else {
+            out.push_str(&rest[..mid + 2]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn sentences(text: &str) -> Vec<String> {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let chars: Vec<char> = collapsed.chars().collect();
@@ -37,7 +86,7 @@ fn sentences(text: &str) -> Vec<String> {
 
 /// Reduces a note to one sentence: the last question if any, else the first sentence.
 pub fn condense(note: &str) -> String {
-    let all = sentences(&strip_fences(note));
+    let all = sentences(&strip_links(&strip_fences(note)));
     all.iter()
         .rev()
         .find(|s| s.ends_with('?'))
@@ -131,6 +180,21 @@ mod tests {
         assert_eq!(condense("## Summary\n- first point"), "Summary - first point");
         assert_eq!(condense("- did the thing. more"), "did the thing.");
         assert_eq!(condense("> * quoted."), "quoted.");
+    }
+
+    #[test]
+    fn links_reduced_to_their_text() {
+        assert_eq!(condense("Renamed to `/up`, at [.claude/up.md](file:///Users/j/up.md)."), "Renamed to `/up`, at .claude/up.md.");
+        assert_eq!(condense("See [a](u) and [b](v)"), "See a and b");
+        assert_eq!(condense("[app/[id]/page.tsx](file:///p/[id]/page.tsx) is done."), "app/[id]/page.tsx is done.");
+        assert_eq!(condense("Read [Foo](https://x.org/Foo_(bar)) first."), "Read Foo first.");
+    }
+
+    #[test]
+    fn brackets_that_are_not_links_kept() {
+        assert_eq!(condense("Pick [a] (or b)"), "Pick [a] (or b)");
+        assert_eq!(condense("Cut [off](file:///Users … tail (x)"), "Cut [off](file:///Users … tail (x)");
+        assert_eq!(condense("stray ](x) then [a](u)"), "stray ](x) then a");
     }
 
     #[test]

@@ -150,10 +150,11 @@ impl PickerState {
         self.keep_agent_selected(|st| st.set_agents(agents));
     }
 
-    /// Enter the agent view with the cursor on the first row.
+    /// Enter the agent view with the cursor on the first unpinned agent, or the
+    /// first row when every agent is pinned.
     pub fn enter_agents(&mut self) {
         self.mode = Mode::Agents;
-        self.agent_cursor = 0;
+        self.agent_cursor = self.agent_rows().iter().position(|r| !r.pinned).unwrap_or(0);
     }
 
     /// Leave the agent view; the tree cursor is untouched.
@@ -377,6 +378,25 @@ mod tests {
         let mut st = stale_state(vec![since("%1", AgentState::Done, 1)]);
         pin(&mut st, "%1");
         assert!(!st.agent_rows()[0].stale);
+    }
+
+    #[test]
+    fn entering_the_view_starts_on_the_first_unpinned_agent() {
+        let mut st = mixed();
+        pin(&mut st, "%4");
+        pin(&mut st, "%1");
+        st.enter_agents();
+        assert_eq!(st.agent_cursor(), 2);
+        assert!(!st.agent_rows()[2].pinned);
+    }
+
+    #[test]
+    fn entering_the_view_with_only_pinned_agents_starts_on_the_first() {
+        let mut st = two_sessions(vec![pane("%1", AgentState::Done)], vec![pane("%2", AgentState::Done)]);
+        pin(&mut st, "%1");
+        pin(&mut st, "%2");
+        st.enter_agents();
+        assert_eq!(st.agent_cursor(), 0);
     }
 
     #[test]
