@@ -4,7 +4,7 @@
 //! All of it is pure planning or `members`-list bookkeeping; the actual tmux
 //! `swap-window`/`move-window` calls happen in `main.rs`.
 
-use super::{PickerState, Row, SwapDirection};
+use super::{PickerState, Row, SwapDirection, Window};
 
 /// A planned window-level `⇧J`/`⇧K` action, computed by `plan_window_move`.
 /// Pure data -- no tmux call happens until `main.rs` commits it.
@@ -87,16 +87,13 @@ impl PickerState {
         let ordered = self.ordered();
         let sess = ordered[si];
 
-        if delta < 0 && wi > 0 {
-            let neighbor = &sess.windows[wi - 1];
-            return Some(WindowMove::SwapWithin {
-                session: sess.name.clone(),
-                a_index: sess.windows[wi].index,
-                b_index: neighbor.index,
-            });
-        }
-        if delta > 0 && wi + 1 < sess.windows.len() {
-            let neighbor = &sess.windows[wi + 1];
+        let visible = |w: &&Window| self.window_visible(&sess.name, w.index, w.active);
+        let neighbor = if delta < 0 {
+            sess.windows[..wi].iter().rfind(visible)
+        } else {
+            sess.windows[wi + 1..].iter().find(visible)
+        };
+        if let Some(neighbor) = neighbor {
             return Some(WindowMove::SwapWithin {
                 session: sess.name.clone(),
                 a_index: sess.windows[wi].index,
@@ -104,7 +101,7 @@ impl PickerState {
             });
         }
 
-        // At the edge of this session's own window list: cross into the
+        // At the edge of this session's own visible window list: cross into the
         // adjacent session in the flat visible order, wrapping around the
         // whole list -- unless this is the only session on screen, in
         // which case there is nowhere else to go.
@@ -396,6 +393,61 @@ mod tests {
                 dst_anchor_index: 1,
                 before: false,
                 kills_source: true,
+                src_attached: false,
+            })
+        );
+    }
+
+    fn focus_mode_state_with_dormant_window(sessions: Vec<Session>, dormant_index: u32) -> PickerState {
+        let mut st = PickerState::build(sessions, &Config::default());
+        st.focus_session("work");
+        st.expand();
+        st.focus_window("work", dormant_index);
+        st.toggle_dormant();
+        st.toggle_focus_mode();
+        st
+    }
+
+    #[test]
+    fn plan_window_move_skips_hidden_dormant_windows_in_both_directions() {
+        let sessions = vec![session_with_windows("work", 1, vec![win(0, "a"), win(1, "b"), win(2, "c")])];
+        let mut st = focus_mode_state_with_dormant_window(sessions, 1);
+        st.focus_window("work", 2);
+        assert_eq!(
+            st.plan_window_move(-1),
+            Some(WindowMove::SwapWithin { session: "work".into(), a_index: 2, b_index: 0 })
+        );
+        st.focus_window("work", 0);
+        assert_eq!(
+            st.plan_window_move(1),
+            Some(WindowMove::SwapWithin { session: "work".into(), a_index: 0, b_index: 2 })
+        );
+        st.toggle_focus_mode();
+        st.focus_window("work", 2);
+        assert_eq!(
+            st.plan_window_move(-1),
+            Some(WindowMove::SwapWithin { session: "work".into(), a_index: 2, b_index: 1 }),
+            "a dormant window that is shown still swaps normally"
+        );
+    }
+
+    #[test]
+    fn plan_window_move_crosses_sessions_when_only_hidden_windows_remain_that_way() {
+        let sessions = vec![
+            session_with_windows("work", 1, vec![win(0, "a"), win(1, "b")]),
+            session_with_windows("next", 2, vec![win(0, "n")]),
+        ];
+        let mut st = focus_mode_state_with_dormant_window(sessions, 1);
+        st.focus_window("work", 0);
+        assert_eq!(
+            st.plan_window_move(1),
+            Some(WindowMove::CrossSession {
+                src_session: "work".into(),
+                window_index: 0,
+                dst_session: "next".into(),
+                dst_anchor_index: 0,
+                before: true,
+                kills_source: false,
                 src_attached: false,
             })
         );
