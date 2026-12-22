@@ -978,6 +978,7 @@ fn hidden_status(sessions: usize, windows: usize) -> String {
 
 /// The footer divider, tinted `PEEK` while peeking so the temporary
 /// suspension of focus mode is hard to miss.
+/// In focus mode the label leads with `Focused:`.
 /// While focus mode hides blocked agents, a red `N blocked` follows the
 /// hidden count (alone when that count is zero) so an agent waiting on you is never silently out of view.
 fn footer_rule_line(width: u16, state: &PickerState) -> Line<'static> {
@@ -987,7 +988,7 @@ fn footer_rule_line(width: u16, state: &PickerState) -> Line<'static> {
         return Line::from(Span::styled(footer_rule(width, state), Style::default().fg(color)));
     }
     let (sessions, windows) = (state.hidden_dormant_count(), state.hidden_dormant_window_count());
-    let label = if sessions + windows == 0 { "─ ".to_string() } else { format!("─ {} · ", hidden_status(sessions, windows)) };
+    let label = if sessions + windows == 0 { "─ Focused: ".to_string() } else { format!("─ Focused: {} · ", hidden_status(sessions, windows)) };
     let callout = format!("{blocked} blocked ");
     let rest = (width as usize).saturating_sub(label.chars().count() + callout.chars().count());
     Line::from(vec![
@@ -1002,7 +1003,7 @@ fn footer_rule(width: u16, state: &PickerState) -> String {
     let label = if state.peeking() {
         "─ peeking · ⇧F to hide ".to_string()
     } else if state.focus_mode() {
-        format!("─ {} ", hidden_status(state.hidden_dormant_count(), state.hidden_dormant_window_count()))
+        format!("─ Focused: {} ", hidden_status(state.hidden_dormant_count(), state.hidden_dormant_window_count()))
     } else {
         return "─".repeat(width);
     };
@@ -1803,6 +1804,7 @@ mod tests {
         assert_eq!(rule_color(&state), Some(Some(DIM)));
         state.toggle_peek();
         assert!(render_to_string(&state).contains("peeking"));
+        assert!(!render_to_string(&state).contains("Focused"));
         assert_eq!(rule_color(&state), Some(Some(PEEK)));
     }
 
@@ -2044,7 +2046,7 @@ mod tests {
         let text = render_to_string(&state);
         assert!(text.contains("alpha"), "active session remains visible");
         assert!(!text.contains("beta"), "dormant session is hidden");
-        assert!(text.contains("1 session hidden"), "hidden count reminder is visible");
+        assert!(text.contains("Focused: 1 session hidden"), "hidden count reminder is visible");
         assert!(text.contains("f show"), "footer shows how to restore dormant sessions");
     }
 
@@ -2068,7 +2070,30 @@ mod tests {
         assert!(!text.contains("beta"), "matching dormant session is hidden from search");
         assert!(!text.contains("bravo"), "matching dormant session is hidden from search");
         assert!(text.contains("no matches"), "search reports no visible matches");
-        assert!(text.contains("2 sessions hidden"), "search mode shows hidden count reminder");
+        assert!(text.contains("Focused: 2 sessions hidden"), "search mode shows hidden count reminder");
+    }
+
+    #[test]
+    fn footer_rule_leads_with_focused_only_in_focus_mode_and_survives_narrow_widths() {
+        let session = |name: &str, i: usize| Session { id: format!("${i}"), name: name.into(), activity: 1, created: 1, attached: false,
+            windows: vec![Window { id: format!("@{i}"), index: 0, name: "w".into(), active: false }] };
+        let cfg = Config { groups: vec![], dormant: vec!["beta".into()], ..Default::default() };
+        let mut state = PickerState::build(vec![session("alpha", 0), session("beta", 1)], &cfg);
+        let pane = crate::model::AgentPane { pane_id: "%1".into(), state: AgentState::Waiting, reported_state: AgentState::Waiting,
+            path: String::new(), background: 0, since: 0, note: String::new(), title: String::new(), pane_index: 0, cron: 0 };
+        let text = |state: &PickerState, width| footer_rule_line(width, state).spans.iter().map(|s| s.content.to_string()).collect::<String>();
+        assert!(!text(&state, 60).contains("Focused"));
+        state.toggle_focus_mode();
+        assert!(text(&state, 60).starts_with("─ Focused: 1 session hidden ─"));
+        for blocked in [false, true] {
+            if blocked {
+                state.set_agents([("@1".to_string(), vec![pane.clone()])].into_iter().collect());
+                assert!(text(&state, 60).starts_with("─ Focused: 1 session hidden · 1 blocked ─"));
+            }
+            for width in 0..45 {
+                text(&state, width);
+            }
+        }
     }
 
     #[test]

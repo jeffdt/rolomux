@@ -92,6 +92,8 @@ pub enum AgentLayout {
     Attention,
     /// One list with no sections.
     Flat,
+    /// One section per picker group, in the picker's group order.
+    Groups,
 }
 
 impl AgentLayout {
@@ -100,6 +102,7 @@ impl AgentLayout {
         match s {
             "attention" => AgentLayout::Attention,
             "flat" => AgentLayout::Flat,
+            "groups" => AgentLayout::Groups,
             _ => AgentLayout::States,
         }
     }
@@ -2092,6 +2095,18 @@ inbox = true
         assert_eq!(reloaded.dormant_panes.iter().map(|p| p.since).collect::<Vec<_>>(), vec![40, 30, 20, 10]);
         assert_eq!(reloaded.server_start, 1_700_000_000);
         assert_eq!(reloaded.agents_layout, AgentLayout::Attention);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn groups_agents_layout_parses_and_round_trips() {
+        assert_eq!(AgentLayout::from_config_str("groups"), AgentLayout::Groups);
+        let dir = std::env::temp_dir().join(format!("rolomux-groups-layout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        Config { agents_layout: AgentLayout::Groups, ..Default::default() }.save_to(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("agents_layout = \"groups\""));
+        assert_eq!(Config::load_from(&path).agents_layout, AgentLayout::Groups);
         std::fs::remove_dir_all(&dir).ok();
     }
 
