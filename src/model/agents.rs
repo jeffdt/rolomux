@@ -13,7 +13,8 @@ impl PickerState {
     /// when flat), then by time in state (newest first unless
     /// `agents_oldest_first`); panes with no known start time keep tree order
     /// after those that have one. Pinned agents are listed even where focus
-    /// mode or `agents_hide_working` would hide them.
+    /// mode or `agents_hide_working` would hide them. An agent search with a
+    /// query keeps only the rows matching it, best match first.
     pub fn agent_rows(&self) -> Vec<AgentRow> {
         let listed = self.ordered();
         let unlisted = self.all.iter().filter(|s| !listed.iter().any(|l| l.name == s.name));
@@ -63,6 +64,13 @@ impl PickerState {
         let tier = |r: &AgentRow| if r.pinned { 0 } else if r.dormant { 3 } else { 1 + r.stale as u8 };
         let pin_position = |r: &AgentRow| self.pinned_panes.iter().position(|id| *id == r.pane_id);
         rows.sort_by_key(|r| (tier(r), pin_position(r), if r.stale { None } else { section(r) }, r.since == 0, sign * r.since));
+        if self.agent_searching && !self.query.is_empty() {
+            let candidates: Vec<_> = rows
+                .iter()
+                .map(|r| crate::search::Candidate { name: &r.session, windows: vec![(0, r.window_name.as_str())] })
+                .collect();
+            return crate::search::rank(&self.query, &candidates).into_iter().map(|hit| rows[hit.index].clone()).collect();
+        }
         rows
     }
 
@@ -189,6 +197,25 @@ impl PickerState {
     /// Leave the agent view; the tree cursor is untouched.
     pub fn exit_agents(&mut self) {
         self.mode = Mode::Picker;
+    }
+
+    /// Start searching the listed agents, keeping the selected one until the query changes.
+    pub fn enter_agent_search(&mut self) {
+        self.query.clear();
+        self.agent_searching = true;
+    }
+
+    /// Back to the full list, keeping the selected agent selected.
+    pub fn exit_agent_search(&mut self) {
+        self.keep_agent_selected(|st| {
+            st.agent_searching = false;
+            st.query.clear();
+        });
+    }
+
+    /// Whether the agent view's search prompt is open.
+    pub fn agent_searching(&self) -> bool {
+        self.agent_searching
     }
 
     /// Index of the selected row in `agent_rows`.
@@ -862,5 +889,139 @@ mod tests {
         st.agent_move(1);
         assert_eq!(st.agent_selected_action(), None);
         assert_eq!(st.action_for_agent_number(1), None);
+    }
+
+    fn titled(id: &str, title: &str) -> AgentPane {
+        AgentPane { title: title.into(), ..pane(id, AgentState::Waiting) }
+    }
+
+    fn search(st: &mut PickerState, query: &str) {
+        st.enter_agents();
+        st.enter_agent_search();
+        query.chars().for_each(|c| st.search_push(c));
+    }
+
+    fn selected(st: &PickerState) -> String {
+        st.agent_rows()[st.agent_cursor].pane_id.clone()
+    }
+
+    #[test]
+    fn agent_search_matches_titles_and_session_names() {
+        let mut st = two_sessions(vec![titled("%1", "fix-login")], vec![titled("%2", "docs"), titled("%3", "tests")]);
+        search(&mut st, "login");
+        assert_eq!(row_ids(&st), ["%1"]);
+        st.search_clear();
+        st.search_push('b');
+        assert_eq!(row_ids(&st), ["%2", "%3"]);
+    }
+
+    #[test]
+    fn agent_search_ranks_by_score_over_state_and_pin() {
+        let scattered = AgentPane { title: "a-pretty-big-input".into(), ..pane("%1", AgentState::Waiting) };
+        let prefix = AgentPane { title: "api-gateway".into(), ..pane("%2", AgentState::Working) };
+        let mut st = two_sessions(vec![scattered, prefix], vec![]);
+        pin(&mut st, "%1");
+        assert_eq!(row_ids(&st), ["%1", "%2"]);
+        search(&mut st, "api");
+        assert_eq!(row_ids(&st), ["%2", "%1"]);
+    }
+
+    #[test]
+    fn agent_search_ignores_paths() {
+        let mut st = two_sessions(vec![AgentPane { path: "/zzz".into(), ..titled("%1", "docs") }], vec![]);
+        search(&mut st, "zzz");
+        assert!(st.agent_rows().is_empty());
+    }
+
+    #[test]
+    fn agent_search_skips_agents_the_view_hides() {
+        let mut st = two_sessions(vec![AgentPane { title: "busy".into(), ..pane("%1", AgentState::Working) }], vec![titled("%2", "parked")]);
+        st.toggle_agent_hide_working();
+        search(&mut st, "busy");
+        assert!(st.agent_rows().is_empty());
+        st.dormant.insert("b".into());
+        st.toggle_focus_mode();
+        search(&mut st, "parked");
+        assert!(st.agent_rows().is_empty());
+    }
+
+    #[test]
+    fn agent_search_edit_selects_the_top_hit() {
+        let mut st = two_sessions(vec![titled("%1", "alpha")], vec![titled("%2", "beta")]);
+        st.enter_agents();
+        st.agent_move(1);
+        st.enter_agent_search();
+        assert_eq!(selected(&st), "%2", "entering keeps the selection");
+        st.search_push('a');
+        assert_eq!(st.agent_cursor, 0);
+        st.search_clear();
+        st.agent_move(1);
+        st.search_push('b');
+        assert_eq!(st.agent_cursor, 0);
+        assert_eq!(st.agent_selected_action(), Some(Action::SwitchPane("b".into(), 0, "%2".into())));
+        st.search_push('z');
+        assert_eq!(st.agent_selected_action(), None);
+    }
+
+    #[test]
+    fn agent_search_exit_keeps_the_hit_selected() {
+        let mut st = two_sessions(vec![titled("%1", "alpha")], vec![titled("%2", "beta")]);
+        search(&mut st, "beta");
+        st.exit_agent_search();
+        assert!(st.mode == Mode::Agents && !st.agent_searching() && st.query.is_empty());
+        assert_eq!(row_ids(&st), ["%1", "%2"]);
+        assert_eq!(selected(&st), "%2");
+    }
+
+    #[test]
+    fn agent_search_exit_after_no_hits_lands_on_a_row() {
+        let mut st = mixed();
+        search(&mut st, "zzz");
+        st.exit_agent_search();
+        assert!(st.agent_cursor < st.agent_rows().len());
+    }
+
+    #[test]
+    fn agent_search_left_untyped_keeps_the_selection() {
+        let mut st = mixed();
+        st.enter_agents();
+        st.agent_move(2);
+        let before = selected(&st);
+        st.enter_agent_search();
+        st.exit_agent_search();
+        assert_eq!(selected(&st), before);
+    }
+
+    #[test]
+    fn agent_search_refresh_follows_the_selected_pane_or_clamps() {
+        let mut st = two_sessions(vec![titled("%1", "a-pretty-big-input")], vec![]);
+        search(&mut st, "api");
+        let agents = vec![titled("%1", "a-pretty-big-input"), titled("%2", "api-gateway")];
+        st.refresh_agents([("@1".to_string(), agents)].into_iter().collect());
+        assert_eq!(row_ids(&st), ["%2", "%1"]);
+        assert_eq!(selected(&st), "%1");
+        st.refresh_agents([("@1".to_string(), vec![titled("%2", "api-gateway")])].into_iter().collect());
+        assert_eq!(selected(&st), "%2");
+    }
+
+    #[test]
+    fn agent_search_never_marks_dirty() {
+        let mut st = mixed();
+        search(&mut st, "wa");
+        st.search_backspace();
+        st.search_delete_word();
+        st.agent_move(1);
+        st.exit_agent_search();
+        assert!(!st.dirty);
+    }
+
+    #[test]
+    fn agent_search_query_does_not_leak_into_session_search() {
+        let mut st = mixed();
+        search(&mut st, "wa");
+        st.exit_agent_search();
+        st.exit_agents();
+        st.enter_search();
+        assert!(st.query.is_empty() && !st.agent_searching());
     }
 }

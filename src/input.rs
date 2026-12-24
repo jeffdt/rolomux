@@ -145,7 +145,7 @@ pub enum AgentsInput {
 /// (`a` back to the tree, `q`/`Esc` out of the picker). `f` and `⇧F` toggle
 /// focus mode and peek, the same as in the tree. `s` flips the sort, `g`
 /// cycles the layout, `d` parks or unparks the agent, `p` pins or unpins it, `r` refreshes agent state, and
-/// `/` opens search.
+/// `/` searches the listed agents.
 pub fn map_agents_key(key: KeyEvent) -> AgentsInput {
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     match key.code {

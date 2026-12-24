@@ -532,14 +532,15 @@ fn commit_create(
 /// True while an empty create/rename buffer shows the blinking placeholder,
 /// and -- when `caret_blink` is on -- while any inline text edit that
 /// renders an actual caret glyph is in flight (session/window rename,
-/// search, or a non-empty create/quick-create/group-edit buffer).
+/// session or agent search, or a non-empty create/quick-create/group-edit buffer).
 fn should_poll_for_blink(state: &PickerState) -> bool {
     let caret_blinking = state.caret_blink
         && (state.creating()
             || state.quick_creating()
             || state.group_editing()
             || state.renaming()
-            || state.mode == Mode::Search);
+            || state.mode == Mode::Search
+            || state.agent_searching());
     caret_blinking
         || (state.creating() && state.create_buffer() == Some(""))
         || (state.quick_creating() && state.quick_create_buffer() == Some(""))
@@ -878,6 +879,22 @@ fn event_loop(
                     SettingsInput::Exit => state.exit_settings(),
                     SettingsInput::None => {}
                 },
+                Mode::Agents if state.agent_searching() => match map_search_key(key) {
+                    SearchInput::Char(c) => state.search_push(c),
+                    SearchInput::Backspace => state.search_backspace(),
+                    SearchInput::DeleteWord => state.search_delete_word(),
+                    SearchInput::Clear => state.search_clear(),
+                    SearchInput::Up => state.agent_move(-1),
+                    SearchInput::Down => state.agent_move(1),
+                    SearchInput::Select => {
+                        if let Some(action) = state.agent_selected_action() {
+                            return Ok(Some(action));
+                        }
+                    }
+                    SearchInput::Exit => state.exit_agent_search(),
+                    SearchInput::ToggleFocusMode => state.toggle_focus_mode(),
+                    SearchInput::Expand | SearchInput::Collapse | SearchInput::None => {}
+                },
                 Mode::Agents => {
                     let input = map_agents_key(shift_jump_digit(key, state.zero_based_jumps));
                     let had_pending_park = state.pending_park_warning().is_some();
@@ -906,7 +923,7 @@ fn event_loop(
                         AgentsInput::ToggleDormant => state.toggle_agent_dormant(),
                         AgentsInput::TogglePin => state.toggle_agent_pin(),
                         AgentsInput::Refresh => state.refresh_agents(tmux.gather().agents),
-                        AgentsInput::Search => state.enter_search(),
+                        AgentsInput::Search => state.enter_agent_search(),
                         // A pending park confirm absorbs Quit as a cancel.
                         AgentsInput::Quit => {
                             if !had_pending_park {
@@ -1004,6 +1021,15 @@ mod tests {
         state.caret_blink = true;
         state.enter_search();
         assert!(should_poll_for_blink(&state), "the search prompt's caret must poll while caret_blink is on");
+    }
+
+    #[test]
+    fn should_poll_for_blink_true_when_caret_blink_on_and_searching_agents() {
+        let mut state = PickerState::build(vec![sess("a")], &Config::default());
+        state.caret_blink = true;
+        state.enter_agents();
+        state.enter_agent_search();
+        assert!(should_poll_for_blink(&state), "the agent search prompt's caret must poll while caret_blink is on");
     }
 
     #[test]

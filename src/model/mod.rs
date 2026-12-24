@@ -174,6 +174,7 @@ pub struct PickerState {
     /// Agent panes per tmux window id, from the latest gather.
     agents: HashMap<String, Vec<AgentPane>>,
     agent_cursor: usize,
+    agent_searching: bool,
 }
 
 impl PickerState {
@@ -266,6 +267,7 @@ impl PickerState {
             blink_since: Instant::now(),
             agents: HashMap::new(),
             agent_cursor: 0,
+            agent_searching: false,
         };
         state.apply_clear_dormant_on_attach();
         state.apply_initial_focus(focus, current);

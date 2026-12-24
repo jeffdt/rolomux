@@ -540,6 +540,15 @@ fn caret_glyph(state: &PickerState) -> Option<&'static str> {
     }
 }
 
+/// The search prompt: the dim `label`, the query, then the caret in the border color.
+fn search_prompt_line(state: &PickerState, label: String) -> Line<'static> {
+    let mut spans = vec![Span::styled(label, Style::default().fg(DIM)), Span::raw(state.query.clone())];
+    if let Some(c) = caret_glyph(state) {
+        spans.push(Span::styled(c, Style::default().fg(color_from_name(&state.border_color))));
+    }
+    Line::from(spans)
+}
+
 fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -554,15 +563,7 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
     let prompt_label = state
         .moving_window()
         .map_or_else(|| "search: ".to_string(), |w| format!("move window {} to session: ", w.name));
-    let mut prompt_spans = vec![
-        Span::styled(prompt_label, Style::default().fg(DIM)),
-        Span::raw(state.query.clone()),
-    ];
-    if let Some(c) = caret {
-        prompt_spans.push(Span::styled(c, Style::default().fg(color_from_name(&state.border_color))));
-    }
-    let prompt = Line::from(prompt_spans);
-    frame.render_widget(Paragraph::new(prompt), chunks[0]);
+    frame.render_widget(Paragraph::new(search_prompt_line(state, prompt_label)), chunks[0]);
 
     let results = state.search_results();
     let rows = state.search_rows();
