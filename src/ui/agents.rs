@@ -19,6 +19,8 @@ enum Section {
     Pinned,
     State(AgentState),
     NeedsAttention,
+    /// Working and watching agents together: they carry on without you.
+    InFlight,
     Stale,
     Dormant,
     /// A picker group, by index into `PickerState::groups`.
@@ -32,7 +34,7 @@ impl Section {
             _ if row.dormant => (state.agents_layout != AgentLayout::Flat).then_some(Self::Dormant),
             _ if row.stale => Some(Self::Stale),
             AgentLayout::States => Some(Self::State(row.state)),
-            AgentLayout::Attention if matches!(row.state, AgentState::Working | AgentState::Watching) => Some(Self::State(AgentState::Working)),
+            AgentLayout::Attention if matches!(row.state, AgentState::Working | AgentState::Watching) => Some(Self::InFlight),
             AgentLayout::Attention => Some(Self::NeedsAttention),
             AgentLayout::Flat => None,
             AgentLayout::Groups => state.group_index_of(&row.session).map(Self::Group),
@@ -48,6 +50,7 @@ impl Section {
             Self::State(AgentState::Watching) => "WATCHING",
             Self::State(AgentState::Working) => "WORKING",
             Self::NeedsAttention => "NEEDS ATTENTION",
+            Self::InFlight => "IN FLIGHT",
             Self::Stale => "STALE",
             Self::Dormant => "DORMANT",
         };
@@ -61,6 +64,7 @@ impl Section {
             Self::State(state) => agent_color(state),
             // Neither blocked red nor done yellow, since it holds both.
             Self::NeedsAttention => Color::Magenta,
+            Self::InFlight => agent_color(AgentState::Working),
             Self::Stale | Self::Dormant => Color::DarkGray,
         }
     }
@@ -259,7 +263,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
                 items.push(ListItem::new(Line::from("")));
             }
             if let Some(section) = section.filter(|s| current != Some(*s)) {
-                if matches!(section, Section::State(AgentState::Working | AgentState::Watching)) {
+                if matches!(section, Section::State(AgentState::Working | AgentState::Watching) | Section::InFlight) {
                     working_start.get_or_insert(items.len());
                 }
                 if current.is_some() {
@@ -291,7 +295,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
 
     let footer = Paragraph::new(vec![
         footer_rule_line(chunks[3].width, state),
-        match state.park_blocked_warning() {
+        match state.pending_park_warning() {
             Some(warning) => Line::from(Span::styled(warning, Style::default().fg(WARNING).add_modifier(Modifier::BOLD))),
             None => styled_hint(&agents_footer_hint(state), color_from_name(&state.shortcut_color)),
         },
@@ -566,7 +570,7 @@ mod tests {
         assert_eq!(buf[(x, y)].fg, DIM);
         st.toggle_focus_mode();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(!text.contains("beta") && text.contains("Focused: 1 session hidden") && text.contains("f show"));
+        assert!(!text.contains("beta") && text.contains("Focused: 1 agent hidden") && text.contains("f show"));
         assert!(!text.contains("blocked"), "a hidden done agent is not called out");
     }
 
@@ -578,7 +582,7 @@ mod tests {
         st.toggle_focus_mode();
         let buf = render(&st, None);
         let y = row_with(&buf, "1 blocked");
-        assert!(text_of(&buf)[y as usize].contains("Focused: 1 session hidden · 1 blocked ─"));
+        assert!(text_of(&buf)[y as usize].contains("Focused: 1 agent hidden · 1 blocked ─"));
         let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "b" && buf[(*x + 1, y)].symbol() == "l").unwrap();
         assert_eq!(buf[(x, y)].fg, Color::Red);
         st.toggle_peek();
@@ -588,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn blocked_callout_stands_alone_when_nothing_else_counts_as_hidden() {
+    fn blocked_callout_stands_alone_in_the_tree_when_nothing_else_counts_as_hidden() {
         let mut st = state_with(vec![("alpha", vec![pane("%1", AgentState::Waiting, "/a")])]);
         st.expand_session("alpha");
         st.focus_session("alpha");
@@ -597,7 +601,10 @@ mod tests {
         st.collapse_session("alpha");
         st.toggle_focus_mode();
         let text = text_of(&render(&st, None)).join("\n");
-        assert!(text.contains("─ Focused: 1 blocked ─") && !text.contains("0 sessions"));
+        assert!(text.contains("─ Focused: 1 agent hidden · 1 blocked ─"));
+        st.exit_agents();
+        let tree = footer_rule_line(60, &st).to_string();
+        assert!(tree.starts_with("─ Focused: 1 blocked ─"), "{tree}");
     }
 
     #[test]
@@ -635,12 +642,12 @@ mod tests {
 
     #[test]
     fn working_section_sits_at_the_bottom_of_the_list() {
-        for layout in [AgentLayout::States, AgentLayout::Attention] {
+        for (layout, title) in [(AgentLayout::States, "WORKING"), (AgentLayout::Attention, "IN FLIGHT")] {
             let mut st = with_layout(layout);
             let buf = render_sized(&st, 20);
             let last_list_row = 20 - 6;
             assert_eq!(row_with(&buf, "alpha"), last_list_row, "{layout:?}");
-            assert_eq!(row_with(&buf, "WORKING"), last_list_row - 1, "{layout:?}");
+            assert_eq!(row_with(&buf, title), last_list_row - 1, "{layout:?}");
             st.agent_move(2);
             let buf = render_sized(&st, 20);
             let x = (0..buf.area.width).find(|x| buf[(*x, last_list_row)].symbol() == "a").unwrap();
@@ -648,7 +655,7 @@ mod tests {
             st.agent_move(-2);
             park_selected(&mut st);
             let buf = render_sized(&st, 20);
-            assert!(row_with(&buf, "WORKING") < row_with(&buf, "DORMANT"), "{layout:?}");
+            assert!(row_with(&buf, title) < row_with(&buf, "DORMANT"), "{layout:?}");
             assert_eq!(row_with(&buf, "beta"), last_list_row, "parked rows stay below working at the bottom");
         }
     }
@@ -662,9 +669,9 @@ mod tests {
     #[test]
     fn attention_layout_headers() {
         let text = text_of(&render(&with_layout(AgentLayout::Attention), None)).join("\n");
-        assert!(text.contains("NEEDS ATTENTION") && text.contains("WORKING"));
-        assert!(!text.contains("BLOCKED") && !text.contains("DONE"));
-        assert!(row_with(&render(&with_layout(AgentLayout::Attention), None), "NEEDS ATTENTION") < row_with(&render(&with_layout(AgentLayout::Attention), None), "WORKING"));
+        assert!(text.contains("NEEDS ATTENTION") && text.contains("IN FLIGHT"));
+        assert!(!text.contains("WORKING") && !text.contains("BLOCKED") && !text.contains("DONE"));
+        assert!(row_with(&render(&with_layout(AgentLayout::Attention), None), "NEEDS ATTENTION") < row_with(&render(&with_layout(AgentLayout::Attention), None), "IN FLIGHT"));
         let buf = render(&with_layout(AgentLayout::Attention), None);
         let y = row_with(&buf, "NEEDS ATTENTION");
         let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "N").unwrap();
@@ -721,12 +728,12 @@ mod tests {
         let mut st = mixed();
         st.toggle_agent_pin();
         st.toggle_agent_dormant();
-        assert!(text_of(&render(&st, None)).join("\n").contains("Remove pin to park"));
-        st.clear_park_warning();
-        assert!(!text_of(&render(&st, None)).join("\n").contains("Remove pin to park"));
+        assert!(text_of(&render(&st, None)).join("\n").contains("d again to unpin and park · Esc cancels"));
+        st.clear_pending_park();
+        assert!(!text_of(&render(&st, None)).join("\n").contains("d again"));
         st.toggle_agent_pin();
         st.toggle_agent_dormant();
-        assert!(st.park_blocked_warning().is_none(), "unpinned agents park without a warning");
+        assert!(st.pending_park_warning().is_none(), "unpinned agents park without a warning");
     }
 
     #[test]
@@ -827,8 +834,8 @@ mod tests {
         let _clock = crate::ui::tests::freeze_clock(10_000);
         let buf = render(&with_watching(AgentLayout::Attention), None);
         let text = text_of(&buf).join("\n");
-        assert!(!text.contains("WATCHING") && text.matches("WORKING").count() == 1);
-        let (w, d) = (row_with(&buf, "WORKING"), row_with(&buf, "delta"));
+        assert!(!text.contains("WATCHING") && !text.contains("WORKING"));
+        let (w, d) = (row_with(&buf, "IN FLIGHT"), row_with(&buf, "delta"));
         assert!(row_with(&buf, "gamma") < w && w < d);
         let x = (0..buf.area.width).find(|x| buf[(*x, d)].symbol() == "◌").unwrap();
         assert_eq!(buf[(x, d)].fg, Color::Blue);

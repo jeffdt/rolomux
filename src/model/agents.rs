@@ -79,40 +79,67 @@ impl PickerState {
             && self.now - pane.since > self.stale_after_hours as i64 * 3600
     }
 
-    /// Parks the selected agent, or brings it back if already parked, keeping it selected.
+    /// Parks the selected agent, or brings it back if already parked, keeping
+    /// it selected. When that takes more than the agent's own flag (dropping
+    /// its pin, or waking its session or window), the first press only arms a
+    /// confirm naming the extra change and a second press makes it.
     pub fn toggle_agent_dormant(&mut self) {
         let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };
-        let id = row.pane_id;
-        self.park_blocked = row.pinned;
-        if row.pinned || (row.dormant && !self.is_pane_dormant(&id)) {
+        let confirm = self.park_confirm_prompt(&row).map(|prompt| (row.pane_id.clone(), prompt));
+        if confirm.is_some() && self.pending_park != confirm {
+            self.pending_park = confirm;
             return;
         }
+        self.pending_park = None;
         self.keep_agent_selected(|st| {
-            if st.dormant_panes.remove(&id).is_none() {
-                st.dormant_panes.insert(id.clone(), row.since);
+            if row.dormant {
+                st.dormant.remove(&row.session);
+                st.dormant_windows.remove(&(row.session, row.window_index));
+                st.dormant_panes.remove(&row.pane_id);
+            } else {
+                st.pinned_panes.retain(|id| *id != row.pane_id);
+                st.dormant_panes.insert(row.pane_id, row.since);
             }
         });
         self.dirty = true;
     }
 
-    /// The footer warning after `d` on a pinned agent, or `None`.
-    pub fn park_blocked_warning(&self) -> Option<&'static str> {
-        self.park_blocked.then_some("Remove pin to park")
+    /// What `d` on `row` would change beyond the agent itself, as the footer
+    /// prompt asking for a second press, or `None` when it changes nothing else.
+    fn park_confirm_prompt(&self, row: &AgentRow) -> Option<String> {
+        let window = format!("window {}:{}", row.session, row.window_index);
+        let change = match (self.is_dormant(&row.session), self.is_window_dormant(&row.session, row.window_index)) {
+            _ if row.pinned => "unpin and park".to_string(),
+            (true, true) => format!("wake session '{}' and {window} and unpark", row.session),
+            (true, false) => format!("wake session '{}' and unpark", row.session),
+            (false, true) => format!("wake {window} and unpark"),
+            (false, false) => return None,
+        };
+        Some(format!("d again to {change} · Esc cancels"))
     }
 
-    /// Drop the one-shot blocked-park warning (any other key).
-    pub fn clear_park_warning(&mut self) {
-        self.park_blocked = false;
+    /// The footer warning to show while a park confirm is armed, or `None`.
+    pub fn pending_park_warning(&self) -> Option<&str> {
+        self.pending_park.as_ref().map(|(_, prompt)| prompt.as_str())
     }
 
-    /// Pins the selected agent to the top of the view, or unpins it, keeping it selected.
+    /// Drop any armed park confirm (any key other than `d`).
+    pub fn clear_pending_park(&mut self) {
+        self.pending_park = None;
+    }
+
+    /// Pins the selected agent to the top of the view, or unpins it, keeping it
+    /// selected. An agent is never both pinned and parked, so this unparks it.
     pub fn toggle_agent_pin(&mut self) {
         let Some(row) = self.agent_rows().into_iter().nth(self.agent_cursor) else { return };
-        self.keep_agent_selected(|st| match st.pinned_panes.iter().position(|id| *id == row.pane_id) {
-            Some(i) => {
-                st.pinned_panes.remove(i);
+        self.keep_agent_selected(|st| {
+            st.dormant_panes.remove(&row.pane_id);
+            match st.pinned_panes.iter().position(|id| *id == row.pane_id) {
+                Some(i) => {
+                    st.pinned_panes.remove(i);
+                }
+                None => st.pinned_panes.push(row.pane_id),
             }
-            None => st.pinned_panes.push(row.pane_id.clone()),
         });
         self.dirty = true;
     }
@@ -402,11 +429,49 @@ mod tests {
     }
 
     #[test]
-    fn pinned_agent_cannot_be_parked() {
+    fn second_d_on_a_pinned_agent_unpins_and_parks_it() {
         let mut st = mixed();
         pin(&mut st, "%2");
         st.toggle_agent_dormant();
-        assert!(st.dormant_panes.is_empty());
+        assert!(st.dormant_panes.is_empty() && st.is_pane_pinned("%2"), "the first press only arms");
+        assert_eq!(st.pending_park_warning(), Some("d again to unpin and park · Esc cancels"));
+        st.toggle_agent_dormant();
+        assert!(st.is_pane_dormant("%2") && !st.is_pane_pinned("%2"));
+        assert_eq!(st.pending_park_warning(), None);
+        assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%2");
+    }
+
+    #[test]
+    fn pinning_a_parked_agent_unparks_it_for_good() {
+        let mut st = mixed();
+        select(&mut st, "%2");
+        st.toggle_agent_dormant();
+        st.toggle_agent_pin();
+        assert!(st.is_pane_pinned("%2") && !st.is_pane_dormant("%2"));
+        st.toggle_agent_pin();
+        assert!(st.agent_rows().iter().all(|r| !r.dormant), "unpinning does not bring the parking back");
+    }
+
+    #[test]
+    fn clearing_the_park_confirm_makes_the_next_d_arm_again() {
+        let mut st = mixed();
+        pin(&mut st, "%2");
+        st.toggle_agent_dormant();
+        st.clear_pending_park();
+        st.toggle_agent_dormant();
+        assert!(st.dormant_panes.is_empty() && st.is_pane_pinned("%2"));
+    }
+
+    #[test]
+    fn park_confirm_does_not_carry_over_to_another_agent() {
+        let mut st = mixed();
+        pin(&mut st, "%2");
+        pin(&mut st, "%3");
+        select(&mut st, "%2");
+        st.toggle_agent_dormant();
+        select(&mut st, "%3");
+        st.toggle_agent_dormant();
+        assert!(st.is_pane_pinned("%3") && st.dormant_panes.is_empty());
     }
 
     #[test]
@@ -595,12 +660,46 @@ mod tests {
     }
 
     #[test]
-    fn d_on_agent_dormant_via_session_does_nothing() {
+    fn second_d_wakes_whatever_keeps_the_agent_parked() {
+        for (session, window, warning) in [
+            (true, false, "d again to wake session 'a' and unpark · Esc cancels"),
+            (false, true, "d again to wake window a:3 and unpark · Esc cancels"),
+            (true, true, "d again to wake session 'a' and window a:3 and unpark · Esc cancels"),
+        ] {
+            let mut st = mixed();
+            st.dormant_panes.insert("%2".into(), 0);
+            if session {
+                st.dormant.insert("a".into());
+            }
+            if window {
+                st.dormant_windows.insert(("a".into(), 3));
+            }
+            select(&mut st, "%2");
+            st.toggle_agent_dormant();
+            assert_eq!(st.pending_park_warning(), Some(warning));
+            assert!(st.is_pane_dormant("%2") && !st.dirty, "the first press only arms");
+            st.toggle_agent_dormant();
+            assert!(st.agent_rows().iter().all(|r| !r.dormant), "{warning}");
+            assert!(st.dirty);
+            assert_eq!(st.agent_rows()[st.agent_cursor()].pane_id, "%2");
+        }
+    }
+
+    #[test]
+    fn hidden_agent_count_covers_every_way_focus_mode_hides_an_agent() {
         let mut st = mixed();
         st.dormant.insert("a".into());
-        st.agent_cursor = st.agent_rows().iter().position(|r| r.session == "a").unwrap();
-        st.toggle_agent_dormant();
-        assert!(st.dormant_panes.is_empty());
+        st.dormant_panes.insert("%3".into(), 0);
+        assert_eq!(st.hidden_agent_count(), 0, "nothing is hidden outside focus mode");
+        st.toggle_focus_mode();
+        assert_eq!(st.hidden_agent_count(), 3);
+        st.pinned_panes.push("%1".into());
+        assert_eq!(st.hidden_agent_count(), 2, "pinned agents stay listed");
+        st.dormant.clear();
+        st.dormant_windows.insert(("b".into(), 0));
+        assert_eq!(st.hidden_agent_count(), 2, "an agent hidden twice counts once");
+        st.toggle_agent_hide_working();
+        assert_eq!(st.hidden_agent_count(), 2, "hiding working agents is not focus mode");
     }
 
     #[test]
