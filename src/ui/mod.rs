@@ -976,6 +976,17 @@ fn hidden_status(sessions: usize, windows: usize) -> String {
     format!("{sessions} {session_label}, {windows} {window_label} hidden")
 }
 
+/// What focus mode hides from the current view, or `None` when nothing is:
+/// agents in the agent view, sessions and windows everywhere else.
+fn focus_hidden_status(state: &PickerState) -> Option<String> {
+    if state.mode == Mode::Agents {
+        let agents = state.hidden_agent_count();
+        return (agents > 0).then(|| format!("{agents} {} hidden", if agents == 1 { "agent" } else { "agents" }));
+    }
+    let (sessions, windows) = (state.hidden_dormant_count(), state.hidden_dormant_window_count());
+    (sessions + windows > 0).then(|| hidden_status(sessions, windows))
+}
+
 /// The footer divider, tinted `PEEK` while peeking so the temporary
 /// suspension of focus mode is hard to miss.
 /// In focus mode the label leads with `Focused:`.
@@ -987,8 +998,7 @@ fn footer_rule_line(width: u16, state: &PickerState) -> Line<'static> {
     if blocked == 0 {
         return Line::from(Span::styled(footer_rule(width, state), Style::default().fg(color)));
     }
-    let (sessions, windows) = (state.hidden_dormant_count(), state.hidden_dormant_window_count());
-    let label = if sessions + windows == 0 { "─ Focused: ".to_string() } else { format!("─ Focused: {} · ", hidden_status(sessions, windows)) };
+    let label = focus_hidden_status(state).map_or_else(|| "─ Focused: ".to_string(), |hidden| format!("─ Focused: {hidden} · "));
     let callout = format!("{blocked} blocked ");
     let rest = (width as usize).saturating_sub(label.chars().count() + callout.chars().count());
     Line::from(vec![
@@ -1003,7 +1013,8 @@ fn footer_rule(width: u16, state: &PickerState) -> String {
     let label = if state.peeking() {
         "─ peeking · ⇧F to hide ".to_string()
     } else if state.focus_mode() {
-        format!("─ Focused: {} ", hidden_status(state.hidden_dormant_count(), state.hidden_dormant_window_count()))
+        let nothing = if state.mode == Mode::Agents { "0 agents hidden" } else { "0 sessions hidden" };
+        format!("─ Focused: {} ", focus_hidden_status(state).as_deref().unwrap_or(nothing))
     } else {
         return "─".repeat(width);
     };

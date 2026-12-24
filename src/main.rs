@@ -879,8 +879,12 @@ fn event_loop(
                     SettingsInput::None => {}
                 },
                 Mode::Agents => {
-                    state.clear_park_warning();
-                    match map_agents_key(shift_jump_digit(key, state.zero_based_jumps)) {
+                    let input = map_agents_key(shift_jump_digit(key, state.zero_based_jumps));
+                    let had_pending_park = state.pending_park_warning().is_some();
+                    if !matches!(input, AgentsInput::ToggleDormant) {
+                        state.clear_pending_park();
+                    }
+                    match input {
                         AgentsInput::Up => state.agent_move(-1),
                         AgentsInput::Down => state.agent_move(1),
                         AgentsInput::Select => {
@@ -903,7 +907,12 @@ fn event_loop(
                         AgentsInput::TogglePin => state.toggle_agent_pin(),
                         AgentsInput::Refresh => state.refresh_agents(tmux.gather().agents),
                         AgentsInput::Search => state.enter_search(),
-                        AgentsInput::Quit => return Ok(None),
+                        // A pending park confirm absorbs Quit as a cancel.
+                        AgentsInput::Quit => {
+                            if !had_pending_park {
+                                return Ok(None);
+                            }
+                        }
                         AgentsInput::None => {}
                     }
                 }

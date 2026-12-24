@@ -130,8 +130,9 @@ pub struct PickerState {
     group_reorder_blocked: bool,
     /// One-shot: `b` was pressed on a session's only window.
     break_out_blocked: bool,
-    /// One-shot: `d` was pressed on a pinned agent in the agent view.
-    park_blocked: bool,
+    /// In-flight park confirmation in the agent view: the pane `d` was pressed
+    /// on and the prompt shown for it, until a second `d` or any other key.
+    pending_park: Option<(String, String)>,
     /// In-flight group-delete confirmation, armed when `x` targets a
     /// non-inbox group; `Some` until a second `x` confirms it or any other
     /// key clears it. See `src/model/groups.rs`.
@@ -237,7 +238,7 @@ impl PickerState {
             swap_indicator: None,
             group_reorder_blocked: false,
             break_out_blocked: false,
-            park_blocked: false,
+            pending_park: None,
             pending_group_delete: None,
             number_dormant_sessions: config.number_dormant_sessions,
             remember_expanded_sessions: config.remember_expanded_sessions,

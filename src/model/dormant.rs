@@ -57,21 +57,29 @@ impl PickerState {
         self.all.iter().filter(|s| self.is_dormant(&s.name) && !s.attached).count()
     }
 
-    /// Blocked (waiting) agents that focus mode currently hides, in hidden
-    /// sessions, hidden windows or dormant panes, so the footer can say something needs you.
-    pub fn hidden_blocked_count(&self) -> usize {
-        if !self.focus_mode() {
-            return 0;
-        }
+    /// Agents that focus mode currently hides, in hidden sessions, hidden
+    /// windows or dormant panes. Pinned agents always stay listed.
+    fn hidden_agents(&self) -> impl Iterator<Item = &AgentPane> {
         self.all
             .iter()
+            .filter(move |_| self.focus_mode())
             .flat_map(|s| s.windows.iter().map(move |w| (s, w)))
-            .flat_map(|(s, w)| {
+            .flat_map(move |(s, w)| {
                 let hidden_window = !self.session_visible(&s.name) || !self.window_visible(&s.name, w.index, self.is_here(&s.name, w));
                 self.window_agents(w).iter().filter(move |a| hidden_window || self.is_pane_dormant(&a.pane_id))
             })
-            .filter(|a| a.state == AgentState::Waiting && !self.is_pane_pinned(&a.pane_id))
-            .count()
+            .filter(move |a| !self.is_pane_pinned(&a.pane_id))
+    }
+
+    /// Count of agents focus mode hides, for the agent view's footer.
+    pub fn hidden_agent_count(&self) -> usize {
+        self.hidden_agents().count()
+    }
+
+    /// Blocked (waiting) agents that focus mode currently hides, so the
+    /// footer can say something needs you.
+    pub fn hidden_blocked_count(&self) -> usize {
+        self.hidden_agents().filter(|a| a.state == AgentState::Waiting).count()
     }
 
     /// Count of dormant, non-active windows hidden by focus mode --
