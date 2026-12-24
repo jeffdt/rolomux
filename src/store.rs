@@ -1,6 +1,6 @@
 use crate::model::{
     CaretStyle, ColorPolicy, Group, HEADER_COLORS, Session,
-    SessionMetric, ensure_inbox_last, ensure_single_inbox,
+    SessionMetric, ensure_inbox_last, ensure_single_inbox, WorkingAnimation,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -139,6 +139,7 @@ pub struct Config {
     pub background_badge: String,
     /// Whether the tree shows agent badges on session and window rows.
     pub agent_badges: bool,
+    pub working_animation: &'static WorkingAnimation,
     /// Whether the agent view re-gathers agent state on its own while open.
     pub agent_auto_refresh: bool,
     /// Hours of inactivity after which blocked and done agents move to the STALE section; 0 disables it.
@@ -189,6 +190,7 @@ impl Default for Config {
             inbox_icon: "⊛".to_string(),
             background_badge: "↻".to_string(),
             agent_badges: true,
+            working_animation: WorkingAnimation::from_config_str("twinkle"),
             agent_auto_refresh: true,
             stale_after_hours: 0,
             remember_expanded_sessions: false,
@@ -240,6 +242,8 @@ struct RawSettings {
     background_badge: Option<String>,
     agent_badges: Option<bool>,
     #[serde(default)]
+    working_animation: Option<String>,
+    #[serde(default)]
     agent_auto_refresh: Option<bool>,
     #[serde(default)]
     stale_after_hours: Option<u32>,
@@ -271,6 +275,7 @@ struct OutSettings {
     inbox_icon: String,
     background_badge: String,
     agent_badges: bool,
+    working_animation: String,
     agent_auto_refresh: bool,
     stale_after_hours: u32,
     remember_expanded_sessions: bool,
@@ -412,6 +417,7 @@ impl Config {
         let inbox_icon = raw.settings.inbox_icon.unwrap_or_else(|| "⊛".to_string());
         let background_badge = raw.settings.background_badge.unwrap_or_else(|| "↻".to_string());
         let agent_badges = raw.settings.agent_badges.unwrap_or(true);
+        let working_animation = WorkingAnimation::from_config_str(raw.settings.working_animation.as_deref().unwrap_or_default());
         let active_palette = raw
             .settings
             .active_palette
@@ -461,6 +467,7 @@ impl Config {
             inbox_icon,
             background_badge,
             agent_badges,
+            working_animation,
             agent_auto_refresh: raw.settings.agent_auto_refresh.unwrap_or(true),
             stale_after_hours: raw.settings.stale_after_hours.unwrap_or(0),
             remember_expanded_sessions: raw.settings.remember_expanded_sessions.unwrap_or(false),
@@ -524,6 +531,7 @@ impl Config {
                 inbox_icon: self.inbox_icon.clone(),
                 background_badge: self.background_badge.clone(),
                 agent_badges: self.agent_badges,
+                working_animation: self.working_animation.name.to_lowercase(),
                 agent_auto_refresh: self.agent_auto_refresh,
                 stale_after_hours: self.stale_after_hours,
                 remember_expanded_sessions: self.remember_expanded_sessions,
@@ -1538,6 +1546,18 @@ inbox = true
         assert!(!Config::load_from(&path).agent_badges);
         std::fs::write(&path, "[settings]\ninbox_icon = \"♧\"\n").unwrap();
         assert!(Config::load_from(&path).agent_badges);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn working_animation_round_trips_and_absent_key_loads_twinkle() {
+        let dir = std::env::temp_dir().join(format!("rolomux-working-animation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        Config { working_animation: WorkingAnimation::from_config_str("pie"), ..Default::default() }.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path).working_animation.name, "Pie");
+        std::fs::write(&path, "[settings]\ninbox_icon = \"♧\"\n").unwrap();
+        assert_eq!(Config::load_from(&path).working_animation.name, "Twinkle");
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -133,7 +133,7 @@ fn label_len(row: &AgentRow) -> usize {
 /// One agent row: jump number (no cell for it when `number` is `None`), state glyph, the `●` for the
 /// window you came from (whose session brightens and whose window name takes
 /// the state color), the session dimmed, the agent's window name, path, and the time in state right-aligned at the end.
-fn agent_item(row: &AgentRow, number: Option<usize>, selected: bool, lead: LeadColumns, spinner: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>, zero_based: bool) -> ListItem<'static> {
+fn agent_item(row: &AgentRow, number: Option<usize>, selected: bool, lead: LeadColumns, working: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>, zero_based: bool) -> ListItem<'static> {
     // Gray like the tree's badge for a dormant agent.
     let color = if row.dormant { Color::DarkGray } else { agent_color(row.state) };
     let label = number.map_or_else(String::new, |n| {
@@ -159,12 +159,7 @@ fn agent_item(row: &AgentRow, number: Option<usize>, selected: bool, lead: LeadC
     let session_style = if row.dormant || row.stale { dormant_session(selected) } else if row.here { Style::default().fg(color).add_modifier(Modifier::BOLD) } else { Style::default() };
     let window_style = session_style;
     let mut spans = vec![Span::styled("│", Style::default().fg(color)), Span::styled(label, dim)];
-    let glyph = match row.state {
-        _ if row.dormant => agent_glyph(row.state),
-        AgentState::Working => spinner,
-        AgentState::Watching => watching,
-        _ => agent_glyph(row.state),
-    };
+    let glyph = if row.state == AgentState::Watching && !row.dormant { watching } else { agent_glyph(row.state, working) };
     spans.push(Span::styled(glyph, Style::default().fg(color)));
     spans.push(Span::raw(" "));
     if lead.here {
@@ -286,7 +281,8 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
             if selected {
                 selected_line = Some(items.len());
             }
-            items.push(agent_item(row, (!searching).then_some(i + 1), selected, lead, state.spinner_frame(), state.watching_frame(), label_width, badge_width, &state.background_badge, age_width, list_area.width as usize, home, state.zero_based_jumps));
+            let working = if row.dormant { state.working_animation.still } else { state.spinner_frame() };
+            items.push(agent_item(row, (!searching).then_some(i + 1), selected, lead, working, state.watching_frame(), label_width, badge_width, &state.background_badge, age_width, list_area.width as usize, home, state.zero_based_jumps));
         }
         // Working agents (and anything parked below them) sit against the bottom edge, leaving the
         // top for agents that need you.

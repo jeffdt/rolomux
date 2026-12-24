@@ -431,7 +431,7 @@ fn draw_picker(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     state.window_swap_marker(&sess.name, sess.windows[*wi].index),
                     wide_numbering,
                     caret,
-                    &window_agent_states(state, sess, &sess.windows[*wi]),
+                    &window_badges(state, sess, &sess.windows[*wi]),
                     meta.width,
                     state.moving_window().is_some_and(|m| m.session == sess.name && m.index == sess.windows[*wi].index),
                 ), raised));
@@ -627,7 +627,7 @@ fn draw_search(frame: &mut Frame, state: &PickerState, inner: Rect) {
                     let window_dormant = state.is_window_dormant(&sess.name, sess.windows[*wi].index);
                     let dormant = state.is_dormant(&sess.name) || window_dormant;
                     let dot_color = session_group_color(sess);
-                    items.push(window_item(&sess.windows[*wi], !next_is_window, selected, None, dormant, window_dormant, None, dot_color, None, false, caret, &window_agent_states(state, sess, &sess.windows[*wi]), meta.width, false));
+                    items.push(window_item(&sess.windows[*wi], !next_is_window, selected, None, dormant, window_dormant, None, dot_color, None, false, caret, &window_badges(state, sess, &sess.windows[*wi]), meta.width, false));
                 }
             }
         }
@@ -945,21 +945,31 @@ fn header_item(state: &PickerState, gi: usize, width: u16, color: Color) -> List
     ListItem::new(Line::from(spans))
 }
 
+/// An agent badge ready to draw: its glyph and color.
+type Badge = (&'static str, Color);
+
+fn agent_badge(state: &PickerState, agent: AgentState, dormant: bool) -> Badge {
+    (agent_glyph(agent, state.working_animation.still), if dormant { Color::DarkGray } else { agent_color(agent) })
+}
+
 /// Badges for a window row: its agents' states in pane order, dormant ones
 /// last, or none when the agent badges setting is off.
-fn window_agent_states(state: &PickerState, sess: &Session, win: &Window) -> Vec<(AgentState, bool)> {
+fn window_badges(state: &PickerState, sess: &Session, win: &Window) -> Vec<Badge> {
     if !state.agent_badges {
         return Vec::new();
     }
     let mut badges: Vec<(AgentState, bool)> =
         state.window_agents(win).iter().map(|a| (a.state, state.is_agent_dormant(&sess.name, win, a))).collect();
     badges.sort_by_key(|b| b.1);
-    badges
+    badges.into_iter().map(|(agent, dormant)| agent_badge(state, agent, dormant)).collect()
 }
 
 /// Badges for a session row, or none when the agent badges setting is off.
-fn session_badges(state: &PickerState, sess: &Session) -> Vec<(AgentState, bool)> {
-    if state.agent_badges { state.session_agent_states(sess) } else { Vec::new() }
+fn session_badges(state: &PickerState, sess: &Session) -> Vec<Badge> {
+    if !state.agent_badges {
+        return Vec::new();
+    }
+    state.session_agent_states(sess).into_iter().map(|(agent, dormant)| agent_badge(state, agent, dormant)).collect()
 }
 
 /// The "{n} window(s)" count token for a session, singular for exactly one.
@@ -1165,13 +1175,13 @@ fn jump_label(n: usize, zero_based: bool) -> String {
     if n > 10 { format!("⌥{digit}") } else { format!("{digit} ") }
 }
 
-/// Badge glyph for an agent state.
-fn agent_glyph(state: AgentState) -> &'static str {
+/// Badge glyph for an agent state, with `working` as the chosen animation's glyph.
+fn agent_glyph(state: AgentState, working: &'static str) -> &'static str {
     match state {
         AgentState::Waiting => "?",
         AgentState::Done => "✓",
         AgentState::Watching => "◌",
-        AgentState::Working => "✻",
+        AgentState::Working => working,
     }
 }
 
@@ -1184,22 +1194,22 @@ fn agent_color(state: AgentState) -> Color {
     }
 }
 
-/// One glyph per agent state, colored by state and separated by single spaces.
+/// One colored glyph per agent, separated by single spaces.
 /// Foreground only, so a selected row's highlight background still shows.
-fn agent_badge_spans(agents: &[(AgentState, bool)]) -> Vec<Span<'static>> {
+fn agent_badge_spans(agents: &[Badge]) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
-    for (i, (state, dormant)) in agents.iter().enumerate() {
+    for (i, (glyph, color)) in agents.iter().enumerate() {
         if i > 0 {
             spans.push(Span::raw(" "));
         }
-        spans.push(Span::styled(agent_glyph(*state), Style::default().fg(if *dormant { Color::DarkGray } else { agent_color(*state) })));
+        spans.push(Span::styled(*glyph, Style::default().fg(*color)));
     }
     spans
 }
 
 /// Appends `agents`' badges right-aligned to `row_width` (one cell of margin),
 /// so every row's badges end in the same column whatever precedes them.
-fn push_agent_badges(spans: &mut Vec<Span<'static>>, agents: &[(AgentState, bool)], row_width: usize) {
+fn push_agent_badges(spans: &mut Vec<Span<'static>>, agents: &[Badge], row_width: usize) {
     if agents.is_empty() {
         return;
     }
@@ -1229,7 +1239,7 @@ fn session_item(
     wide_numbering: bool,
     zero_based: bool,
     caret: Option<&'static str>,
-    agents: &[(AgentState, bool)],
+    agents: &[Badge],
 ) -> ListItem<'static> {
     let glyph = if expanded { "▾" } else { "▸" };
     let num = match number { Some(n) => jump_label(n, zero_based), None => "  ".to_string() };
@@ -1375,7 +1385,7 @@ fn window_item(
     swap_marker: Option<(SwapDirection, bool)>,
     wide_numbering: bool,
     caret: Option<&'static str>,
-    agents: &[(AgentState, bool)],
+    agents: &[Badge],
     row_width: usize,
     moving: bool,
 ) -> ListItem<'static> {
@@ -1426,7 +1436,7 @@ fn window_item(
 mod tests {
     use super::*;
 
-    use crate::model::{Action, CaretStyle, Group, KillTarget, PickerState, Session, Window, WindowMove};
+    use crate::model::{Action, CaretStyle, Group, KillTarget, PickerState, Session, Window, WindowMove, WorkingAnimation};
     use crate::model::test_support::{grouped_state, session_with_windows, win, win_active};
     use crate::store::Config;
     use ratatui::backend::TestBackend;
@@ -5273,6 +5283,28 @@ mod tests {
             found,
             [("?".to_string(), Color::Red), ("✓".to_string(), Color::Yellow), ("◌".to_string(), Color::Blue), ("✻".to_string(), Color::Blue)]
         );
+    }
+
+    #[test]
+    fn tree_badges_show_the_chosen_working_animations_still_frame() {
+        let mut state = badge_state(vec![("@1", vec![AgentState::Working])]);
+        state.working_animation = WorkingAnimation::from_config_str("dice");
+        let buf = render_buffer(&state);
+        let y = row_of(&buf, "alpha");
+        assert!((0..buf.area.width).any(|x| buf[(x, y)].symbol() == "⚄"));
+    }
+
+    #[test]
+    fn working_animation_row_is_still_until_highlighted() {
+        let mut state = settings_view();
+        state.working_animation = WorkingAnimation::from_config_str("pie");
+        let row = |state: &PickerState| {
+            let text = render_to_string_sized(state, 80, 40);
+            text.lines().find(|l| l.contains("Working animation")).expect("row rendered").to_string()
+        };
+        assert!(row(&state).contains('◑'));
+        state.settings_move_cursor(16);
+        assert!(row(&state).contains('○'), "plays from its first frame");
     }
 
     #[test]

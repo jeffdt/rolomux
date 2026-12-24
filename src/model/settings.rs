@@ -38,19 +38,20 @@ pub enum SettingsRow {
     CaretBlink,
     BackgroundBadge,
     AgentBadges,
+    WorkingAnimation,
     AgentAutoRefresh,
     StaleAfter,
 }
 
-/// The 18 top-level Settings rows in fixed display/jump-number order.
+/// The 19 top-level Settings rows in fixed display/jump-number order.
 /// Position `i` in this array is jump number `i + 1`. This is the single
 /// source of truth for both `settings_visible_rows` (which splices child
 /// rows in after `ShortcutColor`/`Palette` when expanded) and
 /// jump-number lookup, so the two can never drift out of sync. Never reorder
 /// this array without updating every fixed-position test that references it
-/// (`settings_visible_rows_collapsed_shows_eighteen_rows_in_order` and the
+/// (`settings_visible_rows_collapsed_shows_nineteen_rows_in_order` and the
 /// `settings_move_cursor` row-index tests throughout this file).
-const TOP_LEVEL_ROWS: [SettingsRow; 18] = [
+const TOP_LEVEL_ROWS: [SettingsRow; 19] = [
     SettingsRow::DormantNumbering,
     SettingsRow::JumpKeys,
     SettingsRow::RememberExpanded,
@@ -67,6 +68,7 @@ const TOP_LEVEL_ROWS: [SettingsRow; 18] = [
     SettingsRow::CaretBlink,
     SettingsRow::BackgroundBadge,
     SettingsRow::AgentBadges,
+    SettingsRow::WorkingAnimation,
     SettingsRow::AgentAutoRefresh,
     SettingsRow::StaleAfter,
 ];
@@ -174,6 +176,7 @@ impl SettingsRow {
                 "Session and window rows hide agent badges; the agent view still lists every agent."
             }
             .to_string(),
+            SettingsRow::WorkingAnimation => "How agents that are working are drawn, moving in the agent view and still elsewhere.".to_string(),
             SettingsRow::AgentAutoRefresh => if state.agent_auto_refresh {
                 "The agent view refreshes itself every 2s while you're idle."
             } else {
@@ -217,12 +220,13 @@ impl SettingsRow {
             SettingsRow::CaretBlink => state.caret_blink != d.caret_blink,
             SettingsRow::BackgroundBadge => state.background_badge != d.background_badge,
             SettingsRow::AgentBadges => state.agent_badges != d.agent_badges,
+            SettingsRow::WorkingAnimation => state.working_animation != d.working_animation,
             SettingsRow::AgentAutoRefresh => state.agent_auto_refresh != d.agent_auto_refresh,
             SettingsRow::StaleAfter => state.stale_after_hours != d.stale_after_hours,
         }
     }
 
-    /// This row's stable 1-based jump number (1-18), or `None` for a child
+    /// This row's stable 1-based jump number (1-19), or `None` for a child
     /// row (`ShortcutColorOption`/`PaletteColor`) -- those are reached by
     /// first jumping to their parent, not directly, since there are only
     /// 20 digit slots and up to 32 possible children across both pickers.
@@ -331,7 +335,7 @@ impl PickerState {
     }
 
     /// The settings row the cursor currently sits on.
-    fn current_settings_row(&self) -> SettingsRow {
+    pub(super) fn current_settings_row(&self) -> SettingsRow {
         let rows = self.settings_visible_rows();
         rows[self.settings_ui.cursor.min(rows.len().saturating_sub(1))]
     }
@@ -439,6 +443,11 @@ impl PickerState {
         self.dirty = true;
     }
 
+    fn step_working_animation(&mut self, delta: i32) {
+        self.working_animation = self.working_animation.step(delta);
+        self.dirty = true;
+    }
+
     fn toggle_caret_blink(&mut self) {
         self.caret_blink = !self.caret_blink;
         self.dirty = true;
@@ -486,6 +495,7 @@ impl PickerState {
             SettingsRow::CaretStyle => self.cycle_caret_style(),
             SettingsRow::CaretBlink => self.toggle_caret_blink(),
             SettingsRow::AgentBadges => self.toggle_agent_badges(),
+            SettingsRow::WorkingAnimation => self.step_working_animation(-1),
             SettingsRow::AgentAutoRefresh => self.toggle_agent_auto_refresh(),
             SettingsRow::StaleAfter => self.cycle_stale_after(false),
         }
@@ -528,6 +538,7 @@ impl PickerState {
             SettingsRow::CaretStyle => self.cycle_caret_style(),
             SettingsRow::CaretBlink => self.toggle_caret_blink(),
             SettingsRow::AgentBadges => self.toggle_agent_badges(),
+            SettingsRow::WorkingAnimation => self.step_working_animation(1),
             SettingsRow::AgentAutoRefresh => self.toggle_agent_auto_refresh(),
             SettingsRow::StaleAfter => self.cycle_stale_after(true),
         }
@@ -554,6 +565,7 @@ impl PickerState {
             | SettingsRow::CaretBlink
             | SettingsRow::BackgroundBadge
             | SettingsRow::AgentBadges
+            | SettingsRow::WorkingAnimation
             | SettingsRow::AgentAutoRefresh
             | SettingsRow::StaleAfter => self.settings_step_right(),
             SettingsRow::ShortcutColor => self.expand_shortcut_color(),
@@ -723,6 +735,7 @@ impl PickerState {
             SettingsRow::CaretBlink => self.caret_blink = d.caret_blink,
             SettingsRow::BackgroundBadge => self.background_badge = d.background_badge.clone(),
             SettingsRow::AgentBadges => self.agent_badges = d.agent_badges,
+            SettingsRow::WorkingAnimation => self.working_animation = d.working_animation,
             SettingsRow::AgentAutoRefresh => self.agent_auto_refresh = d.agent_auto_refresh,
             SettingsRow::StaleAfter => self.stale_after_hours = d.stale_after_hours,
         }
@@ -1108,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_visible_rows_collapsed_shows_eighteen_rows_in_order() {
+    fn settings_visible_rows_collapsed_shows_nineteen_rows_in_order() {
         let st = settings_state();
         assert_eq!(
             st.settings_visible_rows(),
@@ -1129,6 +1142,7 @@ mod tests {
                 SettingsRow::CaretBlink,
                 SettingsRow::BackgroundBadge,
                 SettingsRow::AgentBadges,
+                SettingsRow::WorkingAnimation,
                 SettingsRow::AgentAutoRefresh,
                 SettingsRow::StaleAfter,
             ]
@@ -1136,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn jump_number_assigns_one_through_eighteen_to_top_level_rows_in_order() {
+    fn jump_number_assigns_one_through_nineteen_to_top_level_rows_in_order() {
         assert_eq!(SettingsRow::DormantNumbering.jump_number(), Some(1));
         assert_eq!(SettingsRow::JumpKeys.jump_number(), Some(2));
         assert_eq!(SettingsRow::SearchWindowNames.jump_number(), Some(7));
@@ -1147,7 +1161,7 @@ mod tests {
         assert_eq!(SettingsRow::InboxIcon.jump_number(), Some(12));
         assert_eq!(SettingsRow::CaretStyle.jump_number(), Some(13));
         assert_eq!(SettingsRow::CaretBlink.jump_number(), Some(14));
-        assert_eq!(SettingsRow::StaleAfter.jump_number(), Some(18));
+        assert_eq!(SettingsRow::StaleAfter.jump_number(), Some(19));
     }
 
     #[test]
@@ -1157,10 +1171,40 @@ mod tests {
     }
 
     #[test]
+    fn working_animation_cycles_both_ways_and_resets() {
+        let mut st = settings_state();
+        st.settings_jump(17);
+        assert_eq!(st.current_settings_row(), SettingsRow::WorkingAnimation);
+        st.settings_reset_row();
+        for expected in ["Pie", "Braille", "Notes", "Dice", "Twinkle"] {
+            st.settings_step_right();
+            assert_eq!(st.working_animation.name, expected);
+        }
+        assert!(st.dirty);
+        st.settings_step_left();
+        assert_eq!(st.working_animation.name, "Dice", "wraps backward");
+        assert!(SettingsRow::WorkingAnimation.is_changed(&st));
+        st.settings_reset_row();
+        assert_eq!(st.working_animation.name, "Twinkle");
+    }
+
+    #[test]
+    fn spinner_moves_in_settings_only_while_its_row_is_highlighted() {
+        let mut st = settings_state();
+        st.enter_settings();
+        st.settings_move_cursor(15);
+        assert!(!st.spinner_moving());
+        st.settings_move_cursor(1);
+        assert!(st.spinner_moving());
+        st.settings_move_cursor(1);
+        assert!(!st.spinner_moving());
+    }
+
+    #[test]
     fn auto_refresh_is_the_last_row_and_toggles() {
         let mut st = settings_state();
-        assert_eq!(SettingsRow::AgentAutoRefresh.jump_number(), Some(17));
-        st.settings_move_cursor(16);
+        assert_eq!(SettingsRow::AgentAutoRefresh.jump_number(), Some(18));
+        st.settings_move_cursor(17);
         assert_eq!(st.current_settings_row(), SettingsRow::AgentAutoRefresh);
         assert!(st.agent_auto_refresh);
         st.settings_activate();
@@ -1171,7 +1215,7 @@ mod tests {
     #[test]
     fn stale_after_cycles_forward_and_back_and_resets() {
         let mut st = settings_state();
-        st.settings_move_cursor(17);
+        st.settings_move_cursor(18);
         assert_eq!(st.current_settings_row(), SettingsRow::StaleAfter);
         assert_eq!(st.stale_after_hours, 0);
         for expected in [1, 3, 6, 12, 24, 0] {
