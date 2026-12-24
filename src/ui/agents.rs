@@ -130,14 +130,16 @@ fn label_len(row: &AgentRow) -> usize {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// One agent row: jump number, state glyph, the `●` for the
+/// One agent row: jump number (no cell for it when `number` is `None`), state glyph, the `●` for the
 /// window you came from (whose session brightens and whose window name takes
 /// the state color), the session dimmed, the agent's window name, path, and the time in state right-aligned at the end.
-fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, spinner: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>, zero_based: bool) -> ListItem<'static> {
+fn agent_item(row: &AgentRow, number: Option<usize>, selected: bool, lead: LeadColumns, spinner: &'static str, watching: &'static str, label_width: usize, badge_width: usize, badge_glyph: &str, age_width: usize, width: usize, home: Option<&str>, zero_based: bool) -> ListItem<'static> {
     // Gray like the tree's badge for a dormant agent.
     let color = if row.dormant { Color::DarkGray } else { agent_color(row.state) };
-    let label = if number <= 20 { jump_label(number, zero_based) } else { "  ".to_string() };
-    let label = if lead.wide_numbers { format!("{label} ") } else { label };
+    let label = number.map_or_else(String::new, |n| {
+        let label = if n <= 20 { jump_label(n, zero_based) } else { "  ".to_string() };
+        if lead.wide_numbers { format!("{label} ") } else { label }
+    });
     let (name, window) = label_parts(row);
     let window = format!("{window}{}", " ".repeat(label_width.saturating_sub(label_len(row))));
     let badge_cell = if badge_width == 0 {
@@ -148,7 +150,7 @@ fn agent_item(row: &AgentRow, number: usize, selected: bool, lead: LeadColumns, 
         " ".repeat(badge_width + 1)
     };
     let lead_width = 2 * (1 + lead.here as usize);
-    let prefix_width = 1 + 2 + lead.wide_numbers as usize + lead_width + label_width + badge_cell.chars().count() + PATH_GAP.len();
+    let prefix_width = 1 + label.chars().count() + lead_width + label_width + badge_cell.chars().count() + PATH_GAP.len();
     let age_cell = if age_width == 0 { 0 } else { age_width + 2 };
     let path_room = width.saturating_sub(prefix_width + age_cell);
     let path = truncate_end(&tilde_home(&row.path, home), path_room);
@@ -222,21 +224,29 @@ fn agents_footer_hint(state: &PickerState) -> String {
 }
 
 /// Draws the agent view: rows under the layout's headers (or one flat list), plus the footer.
+/// While searching, a prompt sits above a flat list without jump numbers.
 pub(super) fn draw_agents(frame: &mut Frame, state: &PickerState, inner: Rect) {
     draw_agents_with_home(frame, state, inner, std::env::var("HOME").ok().as_deref());
 }
 
 fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, home: Option<&str>) {
-    // The blank chunks[1] keeps a full list (working rows sit on its bottom edge) off the detail.
+    let searching = state.agent_searching();
+    // The blank chunks[2] keeps a full list (working rows sit on its bottom edge) off the detail.
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(0), Constraint::Length(1), Constraint::Length(2), Constraint::Length(2)])
+        .constraints([Constraint::Length(searching as u16), Constraint::Min(0), Constraint::Length(1), Constraint::Length(2), Constraint::Length(2)])
         .split(inner);
+    let (prompt_area, list_area, detail_area, footer_area) = (chunks[0], chunks[1], chunks[3], chunks[4]);
+    if searching {
+        frame.render_widget(Paragraph::new(search_prompt_line(state, "search agents: ".to_string())), prompt_area);
+    }
 
     let rows = state.agent_rows();
     let mut items: Vec<ListItem> = Vec::new();
     let mut selected_line: Option<usize> = None;
-    if rows.is_empty() {
+    if rows.is_empty() && searching {
+        items.push(ListItem::new(Line::from(Span::styled("  no matches", Style::default().fg(DIM)))));
+    } else if rows.is_empty() {
         let empty: &[&str] = if state.agents_hide_working {
             &[" no blocked or done agents", " working agents are hidden"]
         } else {
@@ -258,7 +268,7 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
         let mut current: Option<Section> = None;
         let mut working_start: Option<usize> = None;
         for (i, row) in rows.iter().enumerate() {
-            let section = Section::of(row, state);
+            let section = if searching { None } else { Section::of(row, state) };
             if section.is_none() && current.take().is_some() {
                 items.push(ListItem::new(Line::from("")));
             }
@@ -270,17 +280,17 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
                     items.push(ListItem::new(Line::from("")));
                 }
                 current = Some(section);
-                items.push(section_header(section, chunks[0].width as usize, state));
+                items.push(section_header(section, list_area.width as usize, state));
             }
             let selected = i == state.agent_cursor();
             if selected {
                 selected_line = Some(items.len());
             }
-            items.push(agent_item(row, i + 1, selected, lead, state.spinner_frame(), state.watching_frame(), label_width, badge_width, &state.background_badge, age_width, chunks[0].width as usize, home, state.zero_based_jumps));
+            items.push(agent_item(row, (!searching).then_some(i + 1), selected, lead, state.spinner_frame(), state.watching_frame(), label_width, badge_width, &state.background_badge, age_width, list_area.width as usize, home, state.zero_based_jumps));
         }
         // Working agents (and anything parked below them) sit against the bottom edge, leaving the
         // top for agents that need you.
-        let gap = (chunks[0].height as usize).saturating_sub(items.len());
+        let gap = (list_area.height as usize).saturating_sub(items.len());
         if let Some(at) = working_start.filter(|_| gap > 0) {
             items.splice(at..at, (0..gap).map(|_| ListItem::new(Line::from(""))));
             selected_line = selected_line.map(|line| if line >= at { line + gap } else { line });
@@ -289,18 +299,19 @@ fn draw_agents_with_home(frame: &mut Frame, state: &PickerState, inner: Rect, ho
     let list = List::new(items).highlight_style(Style::default().bg(SEL_BG).add_modifier(Modifier::BOLD));
     let mut list_state = ListState::default();
     list_state.select(selected_line);
-    frame.render_stateful_widget(list, chunks[0], &mut list_state);
+    frame.render_stateful_widget(list, list_area, &mut list_state);
 
-    frame.render_widget(Paragraph::new(detail_lines(rows.get(state.agent_cursor()), chunks[2].width as usize)), chunks[2]);
+    frame.render_widget(Paragraph::new(detail_lines(rows.get(state.agent_cursor()), detail_area.width as usize)), detail_area);
 
     let footer = Paragraph::new(vec![
-        footer_rule_line(chunks[3].width, state),
+        footer_rule_line(footer_area.width, state),
         match state.pending_park_warning() {
             Some(warning) => Line::from(Span::styled(warning, Style::default().fg(WARNING).add_modifier(Modifier::BOLD))),
+            None if searching => shortcut_hint_line(state, &search_footer_hint(state)),
             None => styled_hint(&agents_footer_hint(state), color_from_name(&state.shortcut_color)),
         },
     ]);
-    frame.render_widget(footer, chunks[3]);
+    frame.render_widget(footer, footer_area);
 }
 
 #[cfg(test)]
@@ -1046,5 +1057,39 @@ mod tests {
     fn no_badge_column_when_no_row_has_background_work() {
         let buf = render(&mixed(), None);
         assert!(text_of(&buf)[row_with(&buf, "alpha") as usize].contains("alpha › win-alpha   /w/alpha"));
+    }
+
+    fn searching(query: &str) -> PickerState {
+        let mut st = state_with(vec![
+            ("alpha", vec![pane("%1", AgentState::Working, "/w/alpha")]),
+            ("beta", vec![AgentPane { note: "may I push?".into(), ..pane("%2", AgentState::Waiting, "/b") }]),
+        ]);
+        st.enter_agent_search();
+        query.chars().for_each(|c| st.search_push(c));
+        st
+    }
+
+    #[test]
+    fn search_shows_a_prompt_over_a_flat_unnumbered_list() {
+        let text = text_of(&render(&searching(""), None)).join("\n");
+        assert!(text.contains("search agents: "));
+        assert!(!text.contains("BLOCKED") && !text.contains("WORKING"));
+        assert!(text.contains("│? beta") && still(&text).contains("│· alpha"), "{text}");
+        assert!(text.contains("may I push?"));
+        assert!(text.contains("↑↓ move · ⌃w word · ⌃u clear · ⌃f focus · Esc back"));
+    }
+
+    #[test]
+    fn search_shows_the_query_and_only_its_hits() {
+        let text = text_of(&render(&searching("bet"), None)).join("\n");
+        assert!(text.contains("search agents: bet") && text.contains("beta") && !text.contains("alpha"));
+    }
+
+    #[test]
+    fn search_with_no_hits_says_so() {
+        let mut st = searching("zzz");
+        assert!(text_of(&render(&st, None)).join("\n").contains("no matches"));
+        st.toggle_focus_mode();
+        assert!(text_of(&render(&st, None)).join("\n").contains("⌃f show"));
     }
 }

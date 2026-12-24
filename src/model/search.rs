@@ -79,7 +79,12 @@ impl PickerState {
 
     /// Put the search cursor on the top result after a query change: the
     /// top session's row, or the window that matched when only a window did.
+    /// An agent search selects its top agent instead.
     fn reset_search_cursor(&mut self) {
+        if self.agent_searching() {
+            self.agent_cursor = 0;
+            return;
+        }
         self.search_cursor = self
             .search_entries()
             .first()
