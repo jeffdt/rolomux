@@ -40,7 +40,7 @@ pub use swap_indicator::SwapDirection;
 use swap_indicator::SwapIndicator;
 
 mod blink;
-pub use blink::SPINNER_PERIOD;
+pub use blink::WorkingAnimation;
 
 mod agents;
 
@@ -152,6 +152,7 @@ pub struct PickerState {
     pub background_badge: String,
     /// Whether tree and search rows show agent badges.
     pub agent_badges: bool,
+    pub working_animation: &'static WorkingAnimation,
     pub agent_auto_refresh: bool,
     /// Hours of inactivity before blocked and done agents move to the STALE section; 0 is off.
     pub stale_after_hours: u32,
@@ -254,6 +255,7 @@ impl PickerState {
             shortcut_color: config.shortcut_color.clone(),
             background_badge: config.background_badge.clone(),
             agent_badges: config.agent_badges,
+            working_animation: config.working_animation,
             agent_auto_refresh: config.agent_auto_refresh,
             stale_after_hours: config.stale_after_hours,
             now: now_unix(),
@@ -560,6 +562,7 @@ impl PickerState {
         config.inbox_icon = self.inbox_icon.clone();
         config.background_badge = self.background_badge.clone();
         config.agent_badges = self.agent_badges;
+        config.working_animation = self.working_animation;
         config.agent_auto_refresh = self.agent_auto_refresh;
         config.stale_after_hours = self.stale_after_hours;
         config.remember_expanded_sessions = self.remember_expanded_sessions;

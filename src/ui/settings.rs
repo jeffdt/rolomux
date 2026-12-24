@@ -170,6 +170,10 @@ pub(super) fn draw_settings(frame: &mut Frame, state: &PickerState, inner: Rect)
             SettingsRow::AgentBadges => {
                 settings_row_line(*row, state.zero_based_jumps, "Agent badges", value(caret_blink_label(state.agent_badges)), changed, selected, width)
             }
+            SettingsRow::WorkingAnimation => {
+                let glyph = if selected { state.spinner_frame() } else { state.working_animation.still };
+                settings_row_line(*row, state.zero_based_jumps, "Working animation", value(glyph), changed, selected, width)
+            }
             SettingsRow::AgentAutoRefresh => {
                 settings_row_line(*row, state.zero_based_jumps, "Auto refresh", value(caret_blink_label(state.agent_auto_refresh)), changed, selected, width)
             }
@@ -254,7 +258,7 @@ fn gutter_span() -> Span<'static> {
 
 /// The 2-character jump-number label for a top-level row (reusing the
 /// session list's `⌥N` glyph via `jump_label`), or a blank placeholder for
-/// a child row that has none. Settings always has rows 11-18 on screen, so
+/// a child row that has none. Settings always has rows 11-19 on screen, so
 /// unlike the session list's `wide_numbering` flag this padding is
 /// unconditional here -- there's no narrower case to optimize for.
 fn settings_number_span(row: SettingsRow, zero_based: bool, selected: bool) -> Vec<Span<'static>> {

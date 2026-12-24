@@ -13,9 +13,40 @@ use std::time::Duration;
 
 const BLINK_PERIOD: Duration = Duration::from_millis(500);
 
-/// Working-agent spinner: Claude Code's twinkle, played forward then back so it pulses rather than wraps.
-const SPINNER_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-pub const SPINNER_PERIOD: Duration = Duration::from_millis(120);
+/// A look for the working state: `frames` play in a loop, one per `period`,
+/// and `still` stands in wherever the glyph doesn't move.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WorkingAnimation {
+    pub name: &'static str,
+    pub still: &'static str,
+    pub frames: &'static [&'static str],
+    pub period: Duration,
+}
+
+/// The animations a user can cycle through (`SettingsRow::WorkingAnimation`). Index 0 is the default.
+pub static WORKING_ANIMATIONS: [WorkingAnimation; 5] = [
+    // Claude Code's twinkle, played forward then back so it pulses rather than wraps.
+    WorkingAnimation { name: "Twinkle", still: "✻", frames: &["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"], period: Duration::from_millis(120) },
+    WorkingAnimation { name: "Pie", still: "◑", frames: &["○", "◔", "◑", "◕", "●", "◕", "◑", "◔"], period: Duration::from_millis(150) },
+    // Three dots winding down all four rows of the cell and back up.
+    WorkingAnimation { name: "Braille", still: "⠦", frames: &["⠙", "⠚", "⠖", "⠦", "⢤", "⣠", "⣄", "⡤", "⠴", "⠲", "⠓", "⠋"], period: Duration::from_millis(100) },
+    WorkingAnimation { name: "Notes", still: "♫", frames: &["♩", "♪", "♫", "♬"], period: Duration::from_millis(150) },
+    // Out of order, so it tumbles rather than counts.
+    WorkingAnimation { name: "Dice", still: "⚄", frames: &["⚀", "⚃", "⚁", "⚅", "⚂", "⚄"], period: Duration::from_millis(200) },
+];
+
+impl WorkingAnimation {
+    /// The animation saved as `name`, or the default for a name this version doesn't know.
+    pub fn from_config_str(name: &str) -> &'static WorkingAnimation {
+        WORKING_ANIMATIONS.iter().find(|a| a.name.eq_ignore_ascii_case(name)).unwrap_or(&WORKING_ANIMATIONS[0])
+    }
+
+    /// The animation `delta` places along, wrapping in both directions.
+    pub fn step(&self, delta: i32) -> &'static WorkingAnimation {
+        let idx = WORKING_ANIMATIONS.iter().position(|a| a == self).unwrap_or(0) as i32;
+        &WORKING_ANIMATIONS[(idx + delta).rem_euclid(WORKING_ANIMATIONS.len() as i32) as usize]
+    }
+}
 
 /// Watching-agent pulse: a dotted ring then a solid one, each held for two frames, so it reads as paused rather than busy.
 const WATCHING_FRAMES: [&str; 4] = ["◌", "◌", "○", "○"];
@@ -30,7 +61,8 @@ impl PickerState {
 
     /// The working-agent spinner glyph for this frame, on the same clock as the blink.
     pub fn spinner_frame(&self) -> &'static str {
-        SPINNER_FRAMES[(self.blink_since.elapsed().as_millis() / SPINNER_PERIOD.as_millis()) as usize % SPINNER_FRAMES.len()]
+        let WorkingAnimation { frames, period, .. } = self.working_animation;
+        frames[(self.blink_since.elapsed().as_millis() / period.as_millis()) as usize % frames.len()]
     }
 
     /// The watching-agent glyph for this frame, on the same clock as the blink.
@@ -66,13 +98,34 @@ mod tests {
     #[test]
     fn spinner_advances_each_period_and_pulses_back() {
         let mut st = state_with_two_groups();
+        let period = st.working_animation.period;
         assert_eq!(st.spinner_frame(), "·");
-        st.backdate_blink(SPINNER_PERIOD * 4 + SPINNER_PERIOD / 2);
+        st.backdate_blink(period * 4 + period / 2);
         assert_eq!(st.spinner_frame(), "✻");
-        st.backdate_blink(SPINNER_PERIOD * 4);
+        st.backdate_blink(period * 4);
         assert_eq!(st.spinner_frame(), "✳", "plays back toward the dot");
-        st.backdate_blink(SPINNER_PERIOD * 2);
+        st.backdate_blink(period * 2);
         assert_eq!(st.spinner_frame(), "·", "wraps after a full pulse");
+    }
+
+    #[test]
+    fn each_working_animation_plays_its_own_frames_at_its_own_pace() {
+        for animation in &WORKING_ANIMATIONS {
+            let mut st = state_with_two_groups();
+            st.working_animation = animation;
+            st.backdate_blink(animation.period / 2);
+            for frame in animation.frames.iter().chain(&animation.frames[..1]) {
+                assert_eq!(st.spinner_frame(), *frame, "{}", animation.name);
+                st.backdate_blink(animation.period);
+            }
+            assert!(animation.frames.contains(&animation.still), "{}", animation.name);
+        }
+    }
+
+    #[test]
+    fn unknown_working_animation_names_fall_back_to_twinkle() {
+        assert_eq!(WorkingAnimation::from_config_str("dice").name, "Dice");
+        assert_eq!(WorkingAnimation::from_config_str("lava lamp").name, "Twinkle");
     }
 
     #[test]

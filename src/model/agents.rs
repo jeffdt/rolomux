@@ -3,7 +3,7 @@
 //! `window_agents` data the tree badges use; the cursor is independent of
 //! the tree cursor so leaving the view returns to the exact tree row.
 
-use super::{move_index_with_edge_wrap, Action, AgentRow, AgentState, Mode, PickerState};
+use super::{move_index_with_edge_wrap, Action, AgentRow, AgentState, Mode, PickerState, SettingsRow};
 use crate::store::AgentLayout;
 
 impl PickerState {
@@ -74,9 +74,11 @@ impl PickerState {
         rows
     }
 
-    /// Whether a live working or watching agent is on screen, so the event loop keeps redrawing its animated glyph.
-    pub fn agent_spinning(&self) -> bool {
-        self.mode == Mode::Agents && self.agent_rows().iter().any(|r| matches!(r.state, AgentState::Working | AgentState::Watching) && !r.dormant)
+    /// Whether an animated agent glyph is on screen (a live working or watching
+    /// agent, or the highlighted animation setting), so the event loop keeps redrawing it.
+    pub fn spinner_moving(&self) -> bool {
+        self.mode == Mode::Settings && self.current_settings_row() == SettingsRow::WorkingAnimation
+            || self.mode == Mode::Agents && self.agent_rows().iter().any(|r| matches!(r.state, AgentState::Working | AgentState::Watching) && !r.dormant)
     }
 
     /// Whether `pane` is idle (not working) for longer than `stale_after_hours`.
